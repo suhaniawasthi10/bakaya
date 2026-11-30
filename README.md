@@ -10,13 +10,31 @@ From the repo root with Docker and the Compose plugin running:
 docker compose up --build
 ```
 
-Open [Bakaya on localhost](http://localhost:8080). The first build needs access to the nginx Alpine image. Once served, the typed flow uses only the static files from this origin. There are no keys, npm packages, application server, stored stories or analytics. Refreshing clears the session.
+Open [Bakaya on localhost](http://localhost:8080). The first build needs access to the nginx Alpine image. Once served, the typed flow uses only the static files from this origin. The main screen and ledger require zero keys. The site uses vanilla JavaScript and a static nginx container. Refreshing clears the session.
 
 Run the built-in tests with Node.js 22.7+ (tested with Node 24):
 
 ```sh
 node --test
 ```
+
+## Choose your voice input
+
+**Wispr Flow desktop** is selected on first load. With Flow running, select **Dictate with Flow** and hold your configured Flow shortcut while telling the story. Choose **Banao**, then **Review by voice**. After each spoken question, Bakaya focuses the answer box. Dictate the answer with the same Flow shortcut, then press Enter or **Use answer**. This mode works with the desktop subscription. Text can also be entered manually.
+
+**Wispr Flow API** records inside Bakaya. The story, row commands and guided replies each go to the official client transcription endpoint as mono 16 kHz PCM WAV. Choose **Finish recording** after the story. Short answers finish after a pause. Speech playback uses the device. Only recordings made in API mode are sent to Wispr by the app. A rejected or expired credential displays an error and you can change input modes.
+
+API access requires an approved Wispr developer organization. For a local Mac demo with an authorized organization key, run these lines in zsh. The hidden prompt keeps the key out of shell history. The helper places a one-hour client token on the clipboard.
+
+```zsh
+read -rs 'WISPR_API_KEY?Wispr organization API key: '
+WISPR_API_KEY="$WISPR_API_KEY" node scripts/wispr-token.mjs | pbcopy
+unset WISPR_API_KEY
+```
+
+Select **Wispr Flow API**, paste the client token, choose a language, then **Record with Wispr**. The token stays in the tab's memory. Reloading or switching providers clears it. The credential owner covers API use. [Developer access](https://api-docs.wisprflow.ai/quickstart) · [Client authentication](https://api-docs.wisprflow.ai/client_side_auth_basics) · [Transcription](https://api-docs.wisprflow.ai/client_api_transcribe)
+
+**Browser microphone** runs the original browser speech recognition flow. Wait for **Listening** and speak directly. Typed input, samples and edits are available in every mode.
 
 ## Three-minute demo
 
@@ -36,9 +54,9 @@ Both samples give ₹3,00,000 principal. Sharma’s estimated interest at the de
 
 ## Try a part payment
 
-Dictate “Sharma Garments ko 14 July ko 85 hazaar ka maal gaya, koi likha nahi. Bees hazaar mil gaye. Gupta Traders ko 3 September ko 35 hazaar ka maal gaya, koi likha nahi.” Choose **Banao**, then **Review by voice**. After the prompt finishes and the screen shows Listening, answer “yes” or “haan” for Sharma. Bakaya reads back ₹65,000 remaining. Say “10 August” when asked when it arrived, then “yes” to hear the current draft. Hindi reads the WhatsApp draft and English reads the letter. The review moves to Gupta automatically. Try again with “pata nahi” at the allocation question to hear Sharma’s hold and continue to Gupta.
+Dictate “Sharma Garments ko 14 July ko 85 hazaar ka maal gaya, koi likha nahi. Bees hazaar mil gaye. Gupta Traders ko 3 September ko 35 hazaar ka maal gaya, koi likha nahi.” Choose **Banao**, then **Review by voice**. In desktop Flow mode, dictate “yes” or “haan” into the focused reply box and choose Use answer. With either microphone provider, answer aloud when listening starts. Bakaya reads back ₹65,000 remaining. Say “10 August” when asked when it arrived, then “yes” to hear the current draft. Hindi reads the WhatsApp draft and English reads the letter. The review moves to Gupta automatically. Try again with “pata nahi” at the allocation question to hear Sharma’s hold and continue to Gupta.
 
-Review starts at the selected delivery. One unclear or silent answer repeats the question once. Another pauses on that row. For a named buyer, guided review asks for a missing invoice amount, delivery date and written credit terms one at a time. Wait for Listening before answering. Missing buyer names and unusual values still require an on-screen check. **Stop listening**, Escape, switching tabs or editing a field ends the session. Read back, Speak command and typed controls remain available. A real-device microphone and playback rehearsal is needed before recording.
+Review starts at the selected delivery. One unclear or silent answer repeats the question once. Another pauses on that row. For a named buyer, guided review asks for a missing invoice amount, delivery date and written credit terms one at a time. Use the reply box in desktop mode or wait for Listening in microphone mode. Missing buyer names and unusual values still require an on-screen check. **Stop listening**, Escape, switching tabs or editing a field ends the session. Read back, Speak command and typed controls remain available. A real-device microphone and playback rehearsal is needed before recording.
 
 ## Assumptions
 
@@ -53,7 +71,7 @@ Review starts at the selected delivery. One unclear or silent answer repeats the
 - Statutory interest uses elapsed time from due date + 1 to the selected as-of date at its start. On the interest start date the displayed overdue count is one and zero full interest days have elapsed. Compound on monthly anniversaries, clamp to month-end for shorter months, and apply simple interest on the compounded balance for remaining days at annual rate / 12 / 30. Round each row to paise, then sum. This is the specified prototype convention. **VERIFY** the convention for a filing.
 - If a gate answer is No, enter the contractual due date explicitly. Only simple annual contract interest (actual days / 365) applies, default zero. Contract drafts omit statutory recovery language.
 - New delayed-payment filings use the MSME ODR portal. **VERIFY** eligibility, unresolved objections and applicable amendment commencement provisions before sending a real notice. [MSME ODR portal](https://odr.msme.gov.in/) · [Ministry summary of the 2026 amendment](https://www.pib.gov.in/PressReleasePage.aspx?PRID=2297792)
-- Browser dictation may use the browser vendor’s network speech service after the user starts it. Speech synthesis uses voices provided by the device. Wispr Flow is optional. The app itself makes no external requests.
+- Browser dictation may use the browser vendor’s network speech service after the user starts it. Speech synthesis uses voices provided by the device. Wispr Flow is optional. Direct requests to Wispr start only during API dictation.
 - MIT license. The optional live deployment requires a public repository and hosting destination.
 
 Draft for your review. Not legal advice.

@@ -1,5 +1,6 @@
 import {runReview} from './review.js'
 import {createVoice, parseCommand} from './voice.js'
+import {dictateWithWispr, isClientToken} from './wispr.js'
 import {addDays, calculate, totals} from './calc.js'
 import {SAMPLE, ENGLISH_SAMPLE, parseStory, questions} from './parser.js'
 import {displayDate, drafts, money} from './notice.js'
@@ -18,11 +19,24 @@ let results = []
 let active = 0
 let listening = ''
 let voiceTarget = 'voiceStatus'
-const voice = createVoice(updateVoiceStatus, mode => {
+let externalTurn = null
+let finishRecording = null
+const provider = () => el('voiceInput').value
+function showListening(mode) {
   listening = mode
-  el('dictate').textContent = mode === 'story' ? 'Stop listening' : 'Bol kar likho'
+  const label = {desktop: 'Dictate with Flow', api: 'Record with Wispr', browser: 'Bol kar likho'}
+  el('dictate').textContent = mode === 'story' ? (provider() === 'api' ? 'Finish recording' : 'Stop listening') : label[provider()]
   el('command').textContent = mode === 'command' ? 'Stop listening' : 'Speak command'
-})
+}
+const voice = createVoice(updateVoiceStatus, showListening)
+function cancelInput() {
+  externalTurn?.abort()
+  externalTurn = null
+  finishRecording = null
+  el('flowReply').hidden = true
+  el('replyText').value = ''
+  voice.stop()
+}
 let recipients = []
 let savedDrafts = new Map()
 const fields = [
@@ -69,7 +83,7 @@ function resetStory() {
 }
 for (const [id, sample] of [['sample', SAMPLE], ['english', ENGLISH_SAMPLE]]) {
   el(id).onclick = () => {
-    voice.stop()
+    cancelInput()
     resetStory()
     el('story').value = sample
     el('story').focus()
@@ -77,7 +91,7 @@ for (const [id, sample] of [['sample', SAMPLE], ['english', ENGLISH_SAMPLE]]) {
 }
 el('story').addEventListener('input', resetStory)
 el('parse').onclick = () => {
-  voice.stop()
+  cancelInput()
   resetStory()
   rows = parseStory(el('story').value)
   if (!rows.length) {
@@ -91,6 +105,7 @@ el('parse').onclick = () => {
   if (first >= 0) {
     selectRow(first)
     readRow()
+    el('guidedStatus').textContent = 'Choose Review by voice to answer the questions.'
   }
 }
 function control(caption, action) {
@@ -354,6 +369,7 @@ function selectRow(index) {
   el('rowName').textContent = 'Delivery ' + (index + 1) + ' of ' + rows.length + ' · ' + (rows[index].buyer || 'Unnamed buyer')
 }
 function readRow() {
+  cancelInput()
   const row = rows[active]
   const hindi = el('language').value === 'hi-IN'
   const issues = questions(row, el('asOf').value, eligible())
@@ -386,7 +402,7 @@ function readRow() {
 }
 function rowAction(action, value) {
   const row = rows[active]
-  voice.stop()
+  cancelInput()
   voiceTarget = 'rowVoiceStatus'
   if (['assignPayment', 'paidDate', 'paidAmount'].includes(action)) {
     if (!row.payment || row.payment.multiple) return
@@ -422,16 +438,82 @@ function rowAction(action, value) {
   readRow()
 }
 let reviewSession = null
+function desktopReply(signal) {
+  const form = el('flowReply')
+  const input = el('replyText')
+  form.hidden = false
+  input.value = ''
+  input.focus()
+  return new Promise((resolve, reject) => {
+    function submit(event) {
+      event.preventDefault()
+      if (!input.value.trim()) return
+      const reply = input.value.trim()
+      cleanup()
+      resolve(reply)
+    }
+    function cleanup() {
+      form.removeEventListener('submit', submit)
+      signal.removeEventListener('abort', abort)
+      form.hidden = true
+      input.value = ''
+    }
+    function abort() { cleanup(); reject(signal.reason) }
+    form.addEventListener('submit', submit)
+    signal.addEventListener('abort', abort, {once: true})
+  })
+}
+
+async function externalReply(mode, language, sessionSignal) {
+  cancelInput()
+  const turn = new AbortController()
+  externalTurn = turn
+  const signal = sessionSignal ? AbortSignal.any([turn.signal, sessionSignal]) : turn.signal
+  signal.throwIfAborted()
+  const status = el(mode === 'review' ? 'guidedStatus' : voiceTarget)
+  const question = mode === 'review' ? status.textContent.split(' · ').slice(1).join(' · ') : ''
+  const phase = text => { status.textContent = [text, question].filter(Boolean).join(' · ') }
+  const token = el('clientToken').value.trim()
+  try {
+    if (provider() === 'desktop') {
+      phase('Use your Flow shortcut, then choose Use answer')
+      return await desktopReply(signal)
+    }
+    phase('Opening microphone for Wispr')
+    const text = await dictateWithWispr({token, language, signal, short: mode !== 'story',
+      ready(finish) {
+        finishRecording = finish
+        showListening(mode)
+        phase(mode === 'story' ? 'Recording for Wispr. Choose Finish recording when done.' : 'Listening for Wispr')
+      },
+      processing() {
+        finishRecording = null
+        showListening('')
+        if (mode === 'story') el('dictate').textContent = 'Cancel transcription'
+        if (mode === 'command') el('command').textContent = 'Cancel transcription'
+        phase('Transcribing with Wispr')
+      }})
+    signal.throwIfAborted()
+    if (mode !== 'review') phase(text ? 'Transcribed by Wispr Flow.' : 'Wispr returned an empty transcript. Try again.')
+    return text
+  } finally {
+    if (externalTurn === turn) {
+      externalTurn = null
+      finishRecording = null
+      showListening('')
+    }
+  }
+}
+
 function stopGuidedReview() {
   if (!reviewSession) return
   reviewSession.abort()
+  cancelInput()
   reviewSession = null
   el('guidedReview').textContent = 'Review by voice'
   el('guidedReview').setAttribute('aria-pressed', 'false')
   el('guidedStatus').textContent = 'Voice review stopped.'
 }
-el('guidedReview').disabled = !voice.guidedAvailable
-if (!voice.guidedAvailable) el('guidedReview').title = 'This browser needs speech recognition and read-back for guided review.'
 el('guidedReview').onclick = async () => {
   if (reviewSession) { stopGuidedReview(); return }
   const rate = el(eligible() ? 'bankRate' : 'contractRate').valueAsNumber
@@ -439,17 +521,18 @@ el('guidedReview').onclick = async () => {
     el('guidedStatus').textContent = el('reviewStatus').textContent
     return
   }
-  voice.stop()
+  cancelInput()
   const session = new AbortController()
   reviewSession = session
   const language = el('language').value
-  el('guidedReview').textContent = 'Stop listening'
+  el('guidedReview').textContent = 'Stop review'
   el('guidedReview').setAttribute('aria-pressed', 'true')
   el('rowVoiceStatus').textContent = ''
   let message
   try {
     message = await runReview({rows, startIndex: active, language, signal: session.signal,
-      audio: voice, issuesFor: row => questions(row, el('asOf').value, eligible()),
+      audio: {speakAndWait: voice.speakAndWait, listenOnce: provider() === 'browser' ? voice.listenOnce
+        : (lang, signal) => externalReply('review', lang, signal)}, issuesFor: row => questions(row, el('asOf').value, eligible()),
       select: selectRow, refresh: renderReview,
       status: (phase, text) => { el('guidedStatus').textContent = phase + ' · ' + text },
       draftFor: buyer => {
@@ -471,21 +554,53 @@ el('guidedReview').onclick = async () => {
 
 // Manual controls immediately take ownership of the visible row and microphone.
 function manualReview(event) {
+  if (event.target.closest('#flowReply')) return
   if (event.target.id !== 'guidedReview' && event.target.closest('input, select, textarea, button')) stopGuidedReview()
+  if (externalTurn && event.target.closest('input, select, textarea, button') && !['dictate','command','guidedReview'].includes(event.target.id)) cancelInput()
 }
 for (const event of ['click', 'focusin', 'input', 'change']) document.addEventListener(event, manualReview, true)
-document.addEventListener('keydown', event => { if (event.key === 'Escape') stopGuidedReview() })
-document.addEventListener('visibilitychange', () => { if (document.hidden) stopGuidedReview() })
-window.addEventListener('pagehide', stopGuidedReview)
+function stopAll() { stopGuidedReview(); cancelInput() }
+document.addEventListener('keydown', event => { if (event.key === 'Escape') stopAll() })
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll() })
+window.addEventListener('pagehide', stopAll)
 
-if (!voice.available) {
-  el('voiceStatus').textContent = 'Use Chrome, or type.'
-  el('dictate').disabled = el('command').disabled = true
+function configureInput() {
+  const mode = provider()
+  el('clientSetup').hidden = mode !== 'api'
+  if (mode !== 'api') el('clientToken').value = ''
+  const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder && window.OfflineAudioContext && window.AudioContext)
+  const hint = {
+    desktop: 'Click Dictate with Flow, use your desktop Flow shortcut to speak, then choose Banao. Use the same shortcut for review answers.',
+    api: canRecord ? 'Enter a Wispr client token. Recordings for stories and review answers go to Wispr for transcription.' : 'Wispr recording needs a microphone-capable browser on localhost or HTTPS.',
+    browser: voice.available ? 'The browser microphone handles stories and spoken review answers.' : 'Browser speech recognition is unavailable. Choose desktop Flow or type.'
+  }
+  el('inputHint').textContent = hint[mode]
+  const available = mode === 'desktop' || (mode === 'api' ? canRecord && isClientToken(el('clientToken').value.trim()) : voice.available)
+  if (mode === 'api' && el('clientToken').value && !isClientToken(el('clientToken').value.trim())) {
+    el('inputHint').textContent = 'Paste a client JWT generated for this session. Keep the organization key in your terminal.'
+  }
+  el('dictate').disabled = el('command').disabled = !available
+  el('guidedReview').disabled = !available || !window.speechSynthesis || !window.SpeechSynthesisUtterance
+  showListening('')
+}
+el('voiceInput').onchange = () => { stopAll(); el('voiceStatus').textContent = ''; configureInput() }
+el('clientToken').oninput = configureInput
+configureInput()
+
+function listenFor(mode, onText) {
+  const lang = el('language').value
+  if (provider() === 'browser') { voice.listen(mode, lang, onText); return }
+  externalReply(mode, lang).then(onText).catch(error => {
+    if (error.name !== 'AbortError') updateVoiceStatus(error.message + ' You can also type.')
+  })
 }
 el('dictate').onclick = () => {
-  if (listening === 'story') { voice.stop(); el('voiceStatus').textContent = ''; return }
+  if (provider() === 'desktop') { cancelInput(); el('story').focus(); return }
+  if (finishRecording && listening === 'story') { finishRecording(); return }
+  if (listening === 'story' || externalTurn) { cancelInput(); el('voiceStatus').textContent = ''; return }
   voiceTarget = 'voiceStatus'
-  voice.listen('story', el('language').value, text => {
+  listenFor('story', text => {
+    if (!text) return
     el('story').value = [el('story').value.trim(), text].filter(Boolean).join(' ')
     resetStory()
   })
@@ -502,9 +617,10 @@ for (const [id, action] of [['accept', 'accept'], ['edit', 'edit'], ['next', 'ne
 }
 el('command').onclick = () => {
   voiceTarget = 'rowVoiceStatus'
-  if (listening === 'command') { voice.stop(); el(voiceTarget).textContent = ''; return }
+  if (finishRecording && listening === 'command') { finishRecording(); return }
+  if (listening === 'command' || externalTurn) { cancelInput(); el(voiceTarget).textContent = ''; return }
   const targetRow = rows[active]
-  voice.listen('command', el('language').value, transcript => {
+  listenFor('command', transcript => {
     if (!rows[active] || rows[active] !== targetRow) return
     const command = parseCommand(transcript, targetRow.payment)
     if (command) rowAction(command.action, command.value)

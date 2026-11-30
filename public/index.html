@@ -23,7 +23,10 @@
       <label for="story">Who owes you, how much, and when did you deliver?</label>
       <textarea id="story" rows="6" placeholder="Sharma Garments ko 14 July ko 85 hazaar ka maal bheja tha…"></textarea>
       <div class="story-tools"><div class="buttons"><button id="sample">Sample story</button><button id="english">English sample</button></div><button class="quiet" disabled>AI cleanup · key not set</button></div>
-      <p class="hint">Or dictate with Wispr Flow into this box.</p>
+      <label for="voiceInput">Voice input</label>
+      <select id="voiceInput"><option value="desktop">Wispr Flow desktop</option><option value="api">Wispr Flow API</option><option value="browser">Browser microphone</option></select>
+      <label id="clientSetup" hidden>Wispr client token for this tab<input id="clientToken" type="password" autocomplete="off" spellcheck="false" placeholder="Short-lived client token"></label>
+      <p id="inputHint" class="hint"></p>
       <div class="buttons story-actions"><button class="primary" id="parse">Banao <span aria-hidden="true">→</span></button><button id="dictate">Bol kar likho</button><select id="language" aria-label="Speech language"><option value="hi-IN">हिन्दी</option><option value="en-IN">English (India)</option></select></div>
       <p class="feedback" id="voiceStatus" role="status"></p>
       <p class="feedback" id="message" role="status"></p>
@@ -34,6 +37,7 @@
     <div class="scroll"><table><caption class="sr">Editable delivery ledger</caption><thead><tr id="reviewHead"></tr></thead><tbody id="reviewBody"></tbody></table></div>
     <div class="row-tools"><strong id="rowName"></strong><div class="buttons"><button id="guidedReview" class="primary" aria-pressed="false">Review by voice</button><button id="read">Read back</button><button id="accept">Sahi</button><button id="edit">Galat</button><button id="next">Agla</button><button id="addPayment">Record a payment</button><button id="command">Speak command</button></div>
       <p id="guidedStatus" role="status"></p>
+      <form id="flowReply" hidden><label for="replyText">Dictate your answer with your Flow shortcut</label><input id="replyText" autocomplete="off"><button type="submit">Use answer</button></form>
       <p class="hint">Say “date 13 October”, “rakam 90 hazaar”, “no written terms”, “sahi”, “galat” or “agla”.</p><p id="rowVoiceStatus" role="status"></p></div>
     <p id="reviewStatus" role="status"></p>
   </section>
