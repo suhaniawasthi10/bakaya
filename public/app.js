@@ -52,11 +52,11 @@ for (const [index, title] of gateTitles.entries()) {
 function clearOutputs() {
   results = []
   recipients = []
-  savedDrafts.clear()
   el('results').hidden = el('notice').hidden = true
   el('copyStatus').textContent = ''
 }
 function resetStory() {
+  savedDrafts.clear()
   rows = []
   active = 0
   el('review').hidden = true
@@ -164,6 +164,70 @@ function cellFor(row, index, [key, title, type], errors) {
   }
   return td
 }
+function paymentReview(row, index, columnCount, errors) {
+  const p = row.payment
+  const tr = node('tr')
+  const td = node('td')
+  td.colSpan = columnCount
+  td.className = 'receipt'
+  tr.append(td)
+  td.append(node('strong', 'Payment for ' + (row.buyer || 'this buyer')))
+  if (p.text) td.append(node('p', '“' + p.text + '”'))
+  if (p.multiple) {
+    td.append(node('p', errors.payment))
+    return tr
+  }
+  const label = p.amount ? money(p.amount) : 'this payment'
+  td.append(node('p', 'Was ' + label + ' for this bill?'))
+  const choices = node('div')
+  choices.className = 'buttons'
+  for (const [caption, assignment] of [['Yes, this bill', 'confirmed'], ['Unsure / another bill', 'unsure']]) {
+    const button = control(caption, () => {
+      active = index
+      rowAction('assignPayment', assignment)
+    })
+    button.setAttribute('aria-pressed', String(p.assignment === assignment))
+    choices.append(button)
+  }
+  td.append(choices)
+  td.append(node('p', 'Use Speak command to answer “yes” or “unsure”.'))
+  if (p.assignment !== 'confirmed') {
+    td.append(node('small', p.assignment === 'unsure' ? 'Buyer on hold. Other buyers can continue.' : errors.payment))
+    return tr
+  }
+  for (const [key, caption, type, issue] of [
+    ['amount', 'Amount received (₹)', 'number', errors.paidAmount],
+    ['date', 'Payment received on', 'date', errors.paidDate]
+  ]) {
+    const field = node('label', caption)
+    const input = node('input')
+    input.type = type
+    if (type === 'number') { input.min = '0.01'; input.step = '0.01' }
+    input.value = p[key] ?? ''
+    input.dataset.field = key === 'date' ? 'paidDate' : 'paidAmount'
+    input.onfocus = () => selectRow(index)
+    input.oninput = clearOutputs
+    input.onchange = () => {
+      p[key] = type === 'date' ? input.value : input.valueAsNumber
+      renderReview()
+    }
+    field.append(input)
+    if (issue) {
+      input.setAttribute('aria-invalid', 'true')
+      field.append(node('small', issue))
+    }
+    td.append(field)
+  }
+  td.append(node('p', 'You can also say “payment date 10 August” or “received 20 thousand”.'))
+  if (row.amount > 0 && !errors.paidAmount) {
+    td.append(node('strong', 'Principal after payment: ' + money(row.amount - p.amount)))
+  }
+  return tr
+}
+
+function buyerKey(row) {
+  return row.buyer.trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-IN')
+}
 function renderReview() {
   clearOutputs()
   if (!rows.length) return
@@ -172,15 +236,16 @@ function renderReview() {
   el('review').hidden = false
   el('reviewHead').replaceChildren(...columns.map(([, title]) => node('th', title)))
   el('reviewBody').replaceChildren()
-  let issueCount = 0
+  const incompleteBuyers = new Set()
+  const hasReceipts = rows.some(row => row.payment)
   for (const [index, row] of rows.entries()) {
     const tr = node('tr')
     tr.dataset.row = index
     const errors = questions(row, asOf, eligible())
-    issueCount += Object.keys(errors).length
-    if (row.rejected) issueCount++
+    if (Object.keys(errors).length || row.rejected) incompleteBuyers.add(buyerKey(row))
     for (const column of columns) tr.append(cellFor(row, index, column, errors))
     el('reviewBody').append(tr)
+    if (row.payment) el('reviewBody').append(paymentReview(row, index, columns.length, errors))
     if (row.notes) {
       const note = node('td', row.notes)
       note.className = 'note'
@@ -195,20 +260,26 @@ function renderReview() {
   const problems = []
   if (answers.includes(null)) problems.push('Answer all three eligibility questions.')
   if (!asOf) problems.push('Choose an as-of date.')
-  if (issueCount) problems.push('Resolve the highlighted questions or correct the row marked Galat.')
+  if (incompleteBuyers.size && (!hasReceipts || incompleteBuyers.has(''))) problems.push('Resolve the highlighted questions or correct the row marked Galat.')
   const rate = el(eligible() ? 'bankRate' : 'contractRate').valueAsNumber
   if (!Number.isFinite(rate) || rate < 0) problems.push('Enter a valid interest rate.')
   el('reviewStatus').textContent = problems.join(' ')
   if (problems.length) return
   try {
-    results = rows.map(row => calculate(row, {asOf, eligible: eligible(), bankRate: rate, contractRate: rate}))
-    showResults(asOf)
+    const held = rows.filter(row => incompleteBuyers.has(buyerKey(row)))
+    if (held.length) {
+      const names = [...new Set(held.map(row => row.buyer))].join(', ')
+      el('reviewStatus').textContent = 'On hold: ' + names + '. Their deliveries are excluded from totals and notices.'
+    }
+    results = rows.map(row => incompleteBuyers.has(buyerKey(row)) ? null :
+      calculate(row, {asOf, eligible: eligible(), bankRate: rate, contractRate: rate}))
+    if (results.some(Boolean)) showResults(asOf, held.length > 0)
   } catch (error) { el('reviewStatus').textContent = error.message }
 }
-function showResults(asOf) {
+function showResults(asOf, hasHolds) {
   el('results').hidden = false
-  const total = totals(results)
-  el('resultBasis').textContent = (eligible() ? 'MSMED estimate' : 'Contract estimate') + ' as of ' + displayDate(asOf)
+  const total = totals(results.filter(Boolean))
+  el('resultBasis').textContent = (eligible() ? 'MSMED estimate' : 'Contract estimate') + ' as of ' + displayDate(asOf) + (hasHolds ? ' · confirmed buyers only' : '')
   el('totals').replaceChildren()
   for (const [label, value] of [['Principal', total.principal], ['Estimated interest', total.interest], ['Total claim', total.claim]]) {
     const block = node('div')
@@ -217,23 +288,26 @@ function showResults(asOf) {
   }
   el('resultBody').replaceChildren()
   results.forEach((r, i) => {
+    if (!r) return
     const tr = node('tr')
-    for (const value of [rows[i].buyer, displayDate(r.acceptance), displayDate(r.due), displayDate(r.interestStart), r.overdue, money(r.interest)]) tr.append(node('td', value))
+    for (const value of [rows[i].buyer, displayDate(r.acceptance), displayDate(r.due), displayDate(r.interestStart), r.overdue, money(r.interest), money(r.principal)]) tr.append(node('td', value))
     el('resultBody').append(tr)
   })
-  recipients = [...new Set(rows.filter((row, i) => results[i].overdue > 0).map(row => row.buyer))]
-  if (!recipients.length) { el('reviewStatus').textContent = 'No payments are overdue as of this date.'; return }
+  recipients = [...new Set(rows.filter((row, i) => results[i]?.overdue > 0 && results[i].claim > 0).map(row => row.buyer))]
+  if (!recipients.length) { el('reviewStatus').textContent += ' No overdue amount to request for the reviewed deliveries.'; return }
   el('recipient').replaceChildren(...recipients.map(name => node('option', name)))
   el('notice').hidden = false
   showDraft()
 }
 function showDraft() {
   const buyer = el('recipient').value
-  if (!savedDrafts.has(buyer)) {
-    const entries = rows.map((row, i) => ({row, result: results[i]})).filter(item => item.row.buyer === buyer && item.result.overdue > 0)
-    savedDrafts.set(buyer, drafts(buyer, entries, el('asOf').value, eligible()))
+  const entries = rows.map((row, i) => ({row, result: results[i]})).filter(item => item.row.buyer === buyer && item.result?.overdue > 0 && item.result.claim > 0)
+  const generated = drafts(buyer, entries, el('asOf').value, eligible())
+  let draft = savedDrafts.get(buyer)
+  if (!draft || draft.original !== generated.letter) {
+    draft = {...generated, original: generated.letter}
+    savedDrafts.set(buyer, draft)
   }
-  const draft = savedDrafts.get(buyer)
   el('letter').value = draft.letter
   el('whatsapp').value = draft.whatsapp
   el('copyStatus').textContent = ''
@@ -273,6 +347,7 @@ function selectRow(index) {
     tr.classList.toggle('current', Number(tr.dataset.row) === active)
     tr.classList.toggle('rejected', Boolean(rows[Number(tr.dataset.row)].rejected))
   }
+  el('addPayment').hidden = Boolean(rows[index].payment)
   el('rowName').textContent = 'Delivery ' + (index + 1) + ' of ' + rows.length + ' · ' + (rows[index].buyer || 'Unnamed buyer')
 }
 function readRow() {
@@ -286,10 +361,22 @@ function readRow() {
       writtenDays: 'क्या भुगतान के दिन लिखित में तय हुए थे?', resolved: 'आपत्ति किस दिन दूर हुई?', contractDue: 'भुगतान की तय तारीख क्या थी?'}
     prompt = Object.keys(issues).map(key => messages[key]).join(' ')
   }
+  const p = row.payment
+  let paymentSpeech = ''
+  if (p?.multiple) paymentSpeech = hindi ? 'कई भुगतान हैं। पहले उनका मिलान करें।' : issues.payment
+  else if (p && p.assignment !== 'confirmed') paymentSpeech = (p.amount ? money(p.amount) : '') +
+    (hindi ? ' का भुगतान इसी बिल के लिए था? हाँ या पता नहीं कहें।' : ' payment. Was it for this bill? Say yes or unsure.')
+  else if (p) {
+    if (!row.amount || issues.paidAmount) paymentSpeech = hindi ? 'इस बिल के लिए कितनी रकम मिली?' : issues.paidAmount
+    else paymentSpeech = (hindi ? 'भुगतान के बाद बकाया मूलधन ' : 'Principal after payment ') + money(row.amount - p.amount) + '. ' +
+      (issues.paidDate ? (hindi ? 'भुगतान किस तारीख को मिला?' : issues.paidDate) : displayDate(p.date))
+  }
+  // Keep the receipt question last so a short spoken answer has a clear referent.
+  if (!hindi) prompt = Object.entries(issues).filter(([key]) => !['payment','paidAmount','paidDate'].includes(key)).map(([,value]) => value).join(' ')
   const parts = [row.buyer, row.amount ? money(row.amount) : '', row.delivery ? displayDate(row.delivery) : '',
     row.termsKnown ? (row.writtenDays ? row.writtenDays + (hindi ? ' दिन लिखित।' : ' written days.') : (hindi ? 'कोई लिखित शर्त नहीं।' : 'No written terms.')) : '',
     row.resolved ? (hindi ? 'आपत्ति दूर हुई ' : 'Objection resolved ') + displayDate(row.resolved) : '',
-    !eligible() && row.contractDue ? displayDate(row.contractDue) : '', prompt, 'Sahi hai?']
+    !eligible() && row.contractDue ? displayDate(row.contractDue) : '', prompt, paymentSpeech, p && (issues.payment || issues.paidDate || issues.paidAmount) ? '' : 'Sahi hai?']
   voiceTarget = 'rowVoiceStatus'
   el(voiceTarget).textContent = Object.values(issues).join(' ') || 'Sahi hai?'
   voice.speak(parts.filter(Boolean).join(' '), el('language').value)
@@ -298,6 +385,14 @@ function rowAction(action, value) {
   const row = rows[active]
   voice.stop()
   voiceTarget = 'rowVoiceStatus'
+  if (['assignPayment', 'paidDate', 'paidAmount'].includes(action)) {
+    if (!row.payment || row.payment.multiple) return
+    if (action === 'assignPayment') row.payment.assignment = value
+    else if (row.payment.assignment === 'confirmed') row.payment[action === 'paidDate' ? 'date' : 'amount'] = value
+    renderReview()
+    readRow()
+    return
+  }
   if (action === 'next') { selectRow((active + 1) % rows.length); readRow(); return }
   if (action === 'accept') {
     const issues = questions(row, el('asOf').value, eligible())
@@ -336,23 +431,32 @@ el('dictate').onclick = () => {
   })
 }
 el('read').onclick = readRow
+el('addPayment').onclick = () => {
+  const row = rows[active]
+  if (!row.payment) row.payment = {assignment: 'pending', amount: null, date: ''}
+  renderReview()
+  readRow()
+}
 for (const [id, action] of [['accept', 'accept'], ['edit', 'edit'], ['next', 'next']]) {
   el(id).onclick = () => rowAction(action)
 }
 el('command').onclick = () => {
   voiceTarget = 'rowVoiceStatus'
   if (listening === 'command') { voice.stop(); el(voiceTarget).textContent = ''; return }
+  const targetRow = rows[active]
   voice.listen('command', el('language').value, transcript => {
-    const command = parseCommand(transcript)
+    if (!rows[active] || rows[active] !== targetRow) return
+    const command = parseCommand(transcript, targetRow.payment)
     if (command) rowAction(command.action, command.value)
     else el(voiceTarget).textContent = 'Unrecognised command: “' + transcript + '”. Edit the row or try again.'
   })
 }
 el('summary').onclick = () => {
-  const total = totals(results)
+  const total = totals(results.filter(Boolean))
   const text = el('language').value === 'hi-IN'
     ? 'मूलधन ' + money(total.principal) + '। ब्याज ' + money(total.interest) + '। कुल दावा ' + money(total.claim)
     : 'Principal ' + money(total.principal) + '. Estimated interest ' + money(total.interest) + '. Total claim ' + money(total.claim)
   voiceTarget = 'reviewStatus'
-  voice.speak(text, el('language').value)
+  const partial = results.includes(null) ? (el('language').value === 'hi-IN' ? 'केवल जाँचे हुए खरीदार। ' : 'Confirmed buyers only. ') : ''
+  voice.speak(partial + text, el('language').value)
 }

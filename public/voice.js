@@ -1,7 +1,32 @@
 import {parseAmount, parseDate, normalize} from './parser.js'
 
-export function parseCommand(transcript) {
+export function parseCommand(transcript, payment) {
   const text = normalize(transcript).toLowerCase().replace(/[.!?।]+$/u, '').trim()
+  if (payment && !payment.multiple) {
+    if (/^(?:yes(?:,? this bill)?|this bill|haan|han|हाँ|हां|इसी बिल का)$/u.test(text)) {
+      return {action: 'assignPayment', value: 'confirmed'}
+    }
+    if (/^(?:unsure|not sure|i don.t know|another bill|no|nahi[n]?|pata nahi[n]?|नहीं|पता नहीं|दूसरा बिल)$/u.test(text)) {
+      return {action: 'assignPayment', value: 'unsure'}
+    }
+    if (payment.assignment === 'confirmed') {
+      const paidAmount = text.match(/^(?:paid amount|payment amount|received(?! on\b)|मिली रकम|भुगतान राशि)\s+(.+)$/u)
+      if (paidAmount) {
+        const value = parseAmount(paidAmount[1])
+        return value ? {action: 'paidAmount', value} : null
+      }
+      const paidDate = text.match(/^(?:payment date|paid on|received on|payment ki date|भुगतान की तारीख)\s+(.+)$/u)
+      if (paidDate || (!payment.date && !/^(?:delivery|डिलीवरी|amount|रकम|rakam)\s/u.test(text))) {
+        const value = parseDate(paidDate ? paidDate[1] : text)
+        if (value) return {action: 'paidDate', value}
+        if (paidDate) return null
+      }
+      if (!(payment.amount > 0)) {
+        const value = parseAmount(text)
+        if (value) return {action: 'paidAmount', value}
+      }
+    }
+  }
   const commands = {
     sahi: 'accept', 'सही': 'accept', correct: 'accept',
     galat: 'edit', 'गलत': 'edit', wrong: 'edit',
@@ -9,7 +34,7 @@ export function parseCommand(transcript) {
     'no written terms': 'noTerms', 'koi likha nahi': 'noTerms', 'कुछ लिखा नहीं': 'noTerms'
   }
   if (Object.hasOwn(commands, text)) return {action: commands[text]}
-  const date = text.match(/^(?:date|तारीख|तारीख़|डेट)\s+(.+)$/u)
+  const date = text.match(/^(?:delivery date|delivery|डिलीवरी|date|तारीख|तारीख़|डेट)\s+(.+)$/u)
   if (date && parseDate(date[1])) return {action: 'delivery', value: parseDate(date[1])}
   const amount = text.match(/^(?:rakam|रकम|रक़म|amount)\s+(.+)$/u)
   if (amount && parseAmount(amount[1])) return {action: 'amount', value: parseAmount(amount[1])}

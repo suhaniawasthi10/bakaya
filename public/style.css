@@ -116,3 +116,7 @@ footer { padding: .2rem 0 1.5rem; color: var(--muted); font-size: .8rem; }
   #review td.note { margin-top: .2rem; }
   .scroll { overscroll-behavior-x: contain; }
 }
+.receipt { background: #f3f4e9; padding: .85rem; }
+.receipt p { margin: .25rem 0 .5rem; }
+.receipt label { display: inline-block; margin: .6rem .8rem .6rem 0; vertical-align: top; }
+.receipt strong, .receipt small { display: block; }

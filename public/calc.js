@@ -43,6 +43,22 @@ function rounded(amount) {
   return Math.round(amount * 100) / 100
 }
 
+// A receipt is only credited after the supplier assigns it to this invoice.
+export function paymentQuestions(row) {
+  const p = row.payment
+  if (!p) return {}
+  if (p.multiple) return {payment: 'Several receipts were mentioned. Reconcile them before estimating this buyer.'}
+  if (p.assignment !== 'confirmed') {
+    return {payment: 'Was this payment for this bill? This buyer is on hold until confirmed.'}
+  }
+  const errors = {}
+  if (!Number.isFinite(p.amount) || p.amount <= 0 || p.amount > row.amount) {
+    errors.paidAmount = 'Enter the amount received for this bill, up to its invoice value.'
+  }
+  try { utcDate(p.date) } catch { errors.paidDate = 'When did this payment arrive?' }
+  return errors
+}
+
 export function calculate(row, {asOf, eligible, bankRate = BANK_RATE, contractRate = 0}) {
   const {amount, delivery, resolved, writtenDays, contractDue} = row
   if (typeof eligible !== 'boolean') throw new RangeError('Answer the eligibility questions.')
@@ -63,11 +79,20 @@ export function calculate(row, {asOf, eligible, bankRate = BANK_RATE, contractRa
   if (!Number.isFinite(rate) || rate < 0) throw new RangeError('Enter a valid annual rate.')
   const interestStart = addDays(due, 1)
   const overdue = Math.max(0, daysBetween(due, asOf))
-  const statutoryInterest = eligible ? rounded(monthlyInterest(amount, bankRate * 3, interestStart, asOf)) : 0
-  const contractInterest = eligible ? 0 : rounded(amount * contractRate / 100 * overdue / 365)
-  const interest = statutoryInterest + contractInterest
-  return {acceptance, due, interestStart, overdue, statutoryInterest, contractInterest, interest,
-    principal: amount, claim: rounded(amount + interest)}
+  const paymentErrors = Object.values(paymentQuestions(row))
+  if (paymentErrors.length) throw new RangeError(paymentErrors[0])
+  const payment = row.payment
+  const paid = payment && payment.date <= asOf ? payment.amount : 0
+  const principal = rounded(amount - paid)
+  // Estimate the unpaid and repaid portions on the same original anniversary schedule.
+  // The repaid portion stops earning interest on the receipt date.
+  function estimate(portion, until) {
+    if (eligible) return monthlyInterest(portion, bankRate * 3, interestStart, until)
+    return portion * contractRate / 100 * Math.max(0, daysBetween(due, until)) / 365
+  }
+  const interest = rounded(estimate(principal, asOf) + (paid ? estimate(paid, payment.date) : 0))
+  return {acceptance, due, interestStart, overdue, statutoryInterest: eligible ? interest : 0,
+    contractInterest: eligible ? 0 : interest, interest, principal, paid, claim: rounded(principal + interest)}
 }
 
 export function totals(results) {

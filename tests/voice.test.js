@@ -11,3 +11,15 @@ test('spoken edits reuse the same parser as typed input', () => {
     assert.deepEqual(parseCommand(word), {action})
   }
 })
+test('short receipt answers act only in the payment context', () => {
+  const p = {assignment: 'pending', date: '', amount: 20000}
+  assert.equal(parseCommand('yes'), null)
+  assert.deepEqual(parseCommand('हाँ', p), {action: 'assignPayment', value: 'confirmed'})
+  assert.deepEqual(parseCommand('pata nahi', p), {action: 'assignPayment', value: 'unsure'})
+  p.assignment = 'confirmed'
+  for (const phrase of ['10 August','date 10 August','payment date 10 August','भुगतान की तारीख १० अगस्त']) {
+    assert.deepEqual(parseCommand(phrase, p), {action: 'paidDate', value: '2026-08-10'})
+  }
+  assert.deepEqual(parseCommand('delivery date 14 July', p), {action: 'delivery', value: '2026-07-14'})
+  assert.deepEqual(parseCommand('received bees hazaar', p), {action: 'paidAmount', value: 20000})
+})

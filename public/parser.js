@@ -1,4 +1,4 @@
-import {utcDate} from './calc.js'
+import {utcDate, paymentQuestions} from './calc.js'
 
 export const SAMPLE = 'Mere teen buyers ne paisa nahi diya. Sharma Garments ko 14 July ko 85 hazaar ka maal bheja tha, bole Diwali ke baad denge. Gupta Traders ko 3 September ko 1 lakh 20 hazaar ka, usme likha tha 30 din. Kapoor Exports ko 20 September ko 95 hazaar ka maal gaya, koi likha nahi, bole agle hafte denge.'
 export const ENGLISH_SAMPLE = 'I have three unpaid buyers. I sent Sharma Garments goods worth 85,000 rupees on 14 July. They said they will pay after Diwali. I sent Gupta Traders goods worth 1 lakh 20 thousand on 3 September, and the written terms were 30 days. I sent Kapoor Exports goods worth 95,000 on 20 September, nothing in writing, they said next week.'
@@ -56,20 +56,36 @@ function numeric(str) {
 
 export function parseAmount(text) {
   const clean = normalize(text).replace(datePattern, ' ').replace(duration, ' ')
+    .replace(/(?:one|ek|एक)(?=\s+(?:lakhs?|लाख))/giu, '1')
+    .replace(/(?:bees|बीस|twenty)(?=\s+(?:hazaar|hazar|हज़ार|हजार|thousand))/giu, '20')
+    .replace(/(?:bayalis|बयालीस|forty[- ]two)(?=\s+(?:hazaar|hazar|हज़ार|हजार|thousand))/giu, '42')
   if (/(?:\b(?:crores?|millions?|billions?|hundred|dollars?|usd|euros?)\b|करोड़|सौ|[$€£])/iu.test(clean)) return null
   const matches = [...clean.matchAll(moneyPattern)]
   if (matches.length !== 1) return null
+  const unmatched = clean.slice(0, matches[0].index) + clean.slice(matches[0].index + matches[0][0].length)
+  if (new RegExp(left + '(?:' + lakh + '|' + thousand + ')' + right, 'iu').test(unmatched)) return null
   const [, first, lakhs, extra, thousands] = matches[0]
   const amount = numeric(first) * (lakhs ? 100000 : thousands ? 1000 : 1) + (extra ? numeric(extra) * 1000 : 0)
   return amount > 0 && Number.isSafeInteger(Math.round(amount * 100)) ? amount : null
 }
 
+const receiptPattern = /(?:\b(?:paid|received|transferred|part[- ]payment|partial payment|mil(?:e|a|i|\s+gay[aei])|aa?ye(?:\s+the)?|de\s+diy[ae]|jama\s+kiy[ae])\b|मिल गए|मिल गये|मिले|मिला|आए थे|आये थे|दे दिए|दे दिये|भुगतान किया)/iu
+const unpaidPattern = /\b(?:not|never|hasn.t|haven.t)\s+(?:yet\s+)?(?:paid|received)|\b(?:to|will|would|be)\s+(?:be\s+)?paid|\bunpaid\b|नहीं मिले|nahi[n]? mile/giu
+
+function mentionsReceipt(text) {
+  return receiptPattern.test(text.replace(unpaidPattern, ' '))
+}
+
 function buyerPrefix(fragment) {
+  const indirect = fragment.match(/^(?:(?:i|we)\s+)?(?:sent|delivered)\s+(?:goods|items|materials?)(.*?)\s+to\s+(.+?)(?=\s+(?:on|worth|for)\s|[,.]|$)/iu)
+  if (indirect) return {buyer: indirect[2].trim(), rest: indirect[1] + ' ' + fragment.slice(indirect[0].length)}
+  const invoice = fragment.match(/^(.+?)\s+(?:ka bill|का बिल)\s+/iu)
+  if (invoice) return {buyer: invoice[1].trim(), rest: fragment.slice(invoice[0].length)}
   const english = fragment.match(/^(?:(?:i|we)\s+)?sent\s+(.+?)\s+(?:goods|items|materials?)\b/iu)
   if (english) return {buyer: english[1].trim(), rest: fragment.slice(english[0].length)}
   const local = fragment.match(/^([^.,।!?\n]+?)\s+(?:ko|se|को|से)(?=\s|$)/iu)
   if (local && !/^\d/u.test(local[1]) && !/^(?:(?:they|bole|usme)\b|बोले|उसमें)/iu.test(local[1])) {
-    return {buyer: local[1].trim(), rest: fragment.slice(local[0].length)}
+    return {buyer: local[1].trim().replace(/^(?:maine|मैंने|हमने)\s+/iu, ''), rest: fragment.slice(local[0].length)}
   }
   return null
 }
@@ -91,10 +107,35 @@ function fragments(story) {
   return out
 }
 
+// Dictation sometimes removes the pause that separates an invoice from its receipt.
+function splitReceipt(clause) {
+  if (!mentionsReceipt(clause)) return [clause]
+  const marker = clause.search(receiptPattern)
+  const before = clause.slice(0, marker)
+  const dateSpans = [...before.matchAll(datePattern)]
+  const amounts = [...before.matchAll(moneyPattern)].filter(match => {
+    return !dateSpans.some(date => match.index >= date.index && match.index < date.index + date[0].length)
+  })
+  if (!amounts.length) return [clause]
+  // “85 hazaar ka maal gaya 20 hazaar mil gaye” or “goods worth 85000 they paid 20000”.
+  const last = amounts.at(-1)
+  const spokenTail = before.match(/(?:bees|बीस|twenty|bayalis|बयालीस)\s+(?:hazaar|hazar|हजार|हज़ार|thousand)\s*$/iu)
+  const cut = spokenTail?.index ?? (amounts.length > 1 ? last.index : marker)
+  const invoicePart = before.slice(0, cut)
+  if (!/(?:\b(?:maal|tha|bheja|goods|worth|bill|invoice|delivered|sent)\b|माल|बिल|था|भेजा)/iu.test(invoicePart)) return [clause]
+  return [clause.slice(0, cut), clause.slice(cut)]
+}
+
 function readEntry({buyer, rest}) {
   const promises = []
+  const receipts = []
   const factsParts = []
-  for (const clause of rest.split(/,(?!\d|\s*\d{4}\b)|[;。]|\s*\|\s*/u)) {
+  const clauses = rest.split(/,(?!\d|\s+\d{4}\b(?!\s*(?:mil|मिल)))|[;。|]|\s+(?:and|aur|और)\s+/iu)
+  for (const clause of clauses.flatMap(splitReceipt)) {
+    if (mentionsReceipt(clause)) {
+      receipts.push(clause.trim())
+      continue
+    }
     const index = clause.search(promisePattern)
     let facts = clause
     if (index >= 0) {
@@ -115,7 +156,14 @@ function readEntry({buyer, rest}) {
   if (writtenDays > 45) notes.push('Written term ' + writtenDays + ' days. Statutory limit 45 days.')
   // Mask even invalid dates so a broken date cannot become a plausible amount.
   const amountText = facts.replace(/\d+[/-]\d+(?:[/-]\d+)?/g, ' ').replace(datePattern, ' ')
-  return {buyer, amount: parseAmount(amountText), delivery: relative || otherDate ? null : parseDate(facts),
+  let payment
+  if (receipts.length) {
+    const text = receipts.join(' · ')
+    const amounts = [...text.replace(datePattern, ' ').matchAll(moneyPattern)]
+    payment = {amount: parseAmount(text), date: relativePattern.test(text) ? '' : parseDate(text) || '',
+      assignment: 'pending', multiple: receipts.length > 1 || amounts.length > 1, text}
+  }
+  return {buyer, ...(payment && {payment}), amount: parseAmount(amountText), delivery: relative || otherDate ? null : parseDate(facts),
     writtenDays, termsKnown, resolved: '', relative, notes: notes.join(' · ')}
 }
 
@@ -125,7 +173,7 @@ export function parseStory(text) {
     if (introductions.test(fragment)) continue
     const named = buyerPrefix(fragment)
     if (named) entries.push(named)
-    else if (entries.length && (promisePattern.test(fragment.slice(0, 15)) || /^(?:written|nothing in writing|no written|usme|उसमें|लिखित|koi likha)/iu.test(fragment))) {
+    else if (entries.length && (mentionsReceipt(fragment) || promisePattern.test(fragment.slice(0, 15)) || /^(?:written|nothing in writing|no written|usme|उसमें|लिखित|koi likha)/iu.test(fragment))) {
       entries.at(-1).rest += ' | ' + fragment
     } else entries.push({buyer: '', rest: fragment})
   }
@@ -133,7 +181,7 @@ export function parseStory(text) {
 }
 
 export function questions(row, asOf, eligible = true) {
-  const errors = {}
+  const errors = paymentQuestions(row)
   const name = row.buyer.trim() || 'this buyer'
   if (!row.buyer.trim()) errors.buyer = 'What is the buyer’s name?'
   if (!(row.amount > 0)) errors.amount = 'How much does ' + name + ' owe?'

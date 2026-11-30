@@ -24,7 +24,7 @@ node --test
 2. Dictate the sample in the story box with Wispr Flow. Select the language in Flow (Hinglish uses Roman script) and set **Auto Cleanup to None** for the demo. “Bol kar likho” uses the browser recogniser instead. Select the app’s speech language before starting. Mic access and browser recognition service availability depend on the device. Typing and both sample buttons work with microphone permission denied.
 3. Choose **Banao**. The first buyer mentions a promise after Diwali. Confirm **No written terms** if that is accurate. Gupta’s 30 days are explicit, and Kapoor explicitly says nothing was written. For the clarification demo, replace “14 July” with “kal”, parse, and use the exact date field or **Speak command** → “date 14 July”. The two relative-date buttons count from the displayed as-of date.
 4. Read back the selected row and say “sahi”, “galat” or “agla” using **Speak command**. Focusing any editable cell selects that row. Editing the ledger updates the estimate. Recheck the three dates and day counts below.
-5. Select a buyer, review the English or Hindi draft and show Copy or Download .txt. Draft edits persist when switching buyers. Changing the story, ledger, assumptions or eligibility regenerates the estimates and drafts.
+5. Select a buyer, review the English or Hindi draft and show Copy or Download .txt. Draft edits persist when switching buyers or reconciling another buyer. Changing the story resets drafts. A change affecting the selected buyer’s generated notice regenerates that draft.
 
 | Buyer | Principal | Due in 2026 | Days overdue |
 | --- | ---: | --- | ---: |
@@ -34,7 +34,14 @@ node --test
 
 Both samples give ₹3,00,000 principal. Sharma’s estimated interest at the default rate is ₹4,993.90.
 
+## Try a part payment
+
+Dictate “Sharma Garments ko 14 July ko 85 hazaar ka maal gaya, koi likha nahi. Bees hazaar mil gaye. Gupta Traders ko 3 September ko 35 hazaar ka maal gaya, koi likha nahi.” Choose Banao. Use Speak command to answer “yes” or “haan” for Sharma (or choose **Yes, this bill**). The read-back gives ₹65,000 remaining and asks when the payment arrived. Say “payment date 10 August” or enter the date. “Unsure” holds all of Sharma’s rows and still lets you draft Gupta’s notice.
+
 ## Assumptions
+
+- The Round 2 estimate supports one payment against principal per delivery. A reported receipt always needs explicit allocation to the bill. Confirm its amount and date. Several receipts on one delivery require reconciliation and hold that buyer. The review’s **Record a payment** control also allows manual entry.
+- An estimate before the receipt date uses the original principal. From the receipt date onward, the outstanding portion accrues to the as-of date and the repaid portion earns estimated interest only up to receipt. Both use the original interest start. This prototype convention assumes a payment against principal. Verify allocation and interest treatment before sending a notice.
 
 - The gate is a supplier self-check. Verify registration timing and eligibility for each supply. These sample stories describe unpaid principal in full. The prototype models a single delivery per row. Demand drafts include only overdue rows for the selected buyer.
 - Delivery means acceptance unless a written objection was made within 15 days and subsequently resolved. Enter the resolution date manually. A still-open objection needs separate review before estimating a claim.

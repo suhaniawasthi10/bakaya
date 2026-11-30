@@ -73,3 +73,40 @@ test('unreadable years, unsupported currency and invoice dates request clarifica
   const [withYear] = parseStory('I sent Gupta Traders goods worth 85000 on July 14, 2025, nothing in writing.')
   assert.equal(withYear.delivery, '2025-07-14')
 })
+test('invoice and received money stay separate, including a separate buyer statement', () => {
+  for (const [story, buyer] of [
+    ['Sharma ka bill ₹85,000 tha, ₹20,000 mil gaye.', 'Sharma'],
+    ['I delivered goods worth 85,000 rupees to Patel Textiles on 14 July. Nothing in writing. They said 20,000 is already paid.', 'Patel Textiles'],
+    ['मैंने पटेल टेक्सटाइल्स को १४ जुलाई को ८५ हजार का माल भेजा, बीस हजार मिल गए।', 'पटेल टेक्सटाइल्स'],
+    ['Patel ko 14 July ko 85 hazaar ka maal bheja aur bees hazaar aaye the.', 'Patel']
+  ]) {
+    const rows = parseStory(story)
+    assert.equal(rows.length, 1, story)
+    assert.equal(rows[0].buyer, buyer)
+    assert.equal(rows[0].amount, 85000)
+    assert.equal(rows[0].payment.amount, 20000)
+    assert.equal(rows[0].payment.assignment, 'pending')
+    assert.ok(questions(rows[0], asOf).payment)
+  }
+})
+test('separate dates and separate buyers, with holds for multiple receipts', () => {
+  const text = 'I sent Patel goods worth 85,000 on July 14. They paid 20,000 on August 2.'
+  const [p, g] = parseStory(text + ' Gupta Traders ko 3 July ko 42 hazaar ka maal gaya.')
+  assert.equal(p.delivery, '2026-07-14')
+  assert.equal(p.payment.date, '2026-08-02')
+  assert.equal(g.payment, undefined)
+  assert.ok(parseStory(text + ' They paid 5,000 on August 10.')[0].payment.multiple)
+  assert.equal(parseStory(text.replace('They paid', 'They have not paid'))[0].payment, undefined)
+})
+test('a missing pause before a receipt keeps the invoice and receipt distinct', () => {
+  const [r] = parseStory('Sharma ko 14 July ko 85 hazaar ka maal gaya 20 hazaar mil gaye')
+  assert.equal(r.amount, 85000)
+  assert.equal(r.payment.amount, 20000)
+  assert.equal(r.payment.multiple, false)
+  assert.equal(r.delivery, '2026-07-14')
+})
+test('a compound receipt cannot silently lose the lakh portion', () => {
+  assert.equal(parseAmount('one lakh twenty thousand'), 120000)
+  assert.equal(parseAmount('एक लाख बीस हजार'), 120000)
+  assert.equal(parseAmount('several lakh twenty thousand'), null)
+})

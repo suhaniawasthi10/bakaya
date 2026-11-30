@@ -11,7 +11,9 @@ export function drafts(buyer, entries, asOf, eligible) {
   const interest = entries.reduce((sum, item) => sum + item.result.interest, 0)
   const balance = money(principal + interest)
   const lines = entries.map(({row, result}) =>
-    'Delivered ' + displayDate(row.delivery) + ' · principal ' + money(row.amount) +
+    'Delivered ' + displayDate(row.delivery) + ' · invoice ' + money(row.amount) +
+    (result.paid ? ' · received ' + money(result.paid) + ' on ' + displayDate(row.payment.date) : '') +
+    ' · outstanding principal ' + money(result.principal) +
     ' · due ' + displayDate(result.due) + ' · estimated interest ' + money(result.interest))
   const basis = eligible
     ? 'I request payment under Sections 15 and 16 of the MSMED Act, 2006. The interest shown is an estimate with monthly rests.'

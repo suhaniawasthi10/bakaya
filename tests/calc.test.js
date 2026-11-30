@@ -51,3 +51,27 @@ test('totals sum the per-buyer rounded values', () => {
   const r = calc()
   assert.deepEqual(totals([r, r]), {principal: 170000, interest: 9987.8, claim: 179987.8})
 })
+
+test('a principal payment earns interest only until its receipt date', () => {
+  const payment = {amount: 20000, assignment: 'confirmed', date: '2026-08-30'}
+  const r = calc({payment})
+  assert.equal(r.principal, 65000)
+  assert.equal(r.paid, 20000)
+  assert.equal(r.interest, Math.round((65000 * (1.014375 ** 4 - 1) + 20000 * .014375) * 100) / 100)
+  assert.equal(calc({payment}, {asOf: '2026-08-29'}).principal, 85000)
+  assert.equal(calc({payment}, {asOf: payment.date}).principal, 65000)
+  assert.equal(calc({payment: {...payment, date: '2026-07-20'}}).interest, calc({amount: 65000}).interest)
+})
+test('contract interest credits the principal from the receipt date', () => {
+  const r = calc({contractDue: '2026-11-10', payment: {amount: 20000, assignment: 'confirmed', date: '2026-11-20'}},
+    {eligible: false, contractRate: 12})
+  assert.equal(r.contractInterest, Math.round((85000 * 10 + 65000 * 10) * .12 / 365 * 100) / 100)
+  assert.equal(r.statutoryInterest, 0)
+})
+test('unknown allocations, invalid amounts and missing receipt dates block calculation', () => {
+  const p = {date: '2026-09-01', amount: 20000, assignment: 'confirmed'}
+  for (const invalid of [{assignment: 'unsure'}, {amount: 90000}, {amount: -1}, {date: ''}, {multiple: true}]) {
+    assert.throws(() => calc({payment: {...p, ...invalid}}))
+  }
+  assert.equal(calc({payment: {...p, date: '2026-07-15', amount: 85000}}).claim, 0)
+})
