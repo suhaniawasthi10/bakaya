@@ -45,6 +45,7 @@ function rounded(amount) {
 
 // A receipt is only credited after the supplier assigns it to this invoice.
 export function paymentQuestions(row) {
+  if (row.unassigned?.length) return {receiptOwner: "Choose the delivery for the unassigned payment."}
   const p = row.payment
   if (!p) return {}
   if (p.multiple) return {payment: 'Several receipts were mentioned. Reconcile them before estimating this buyer.'}

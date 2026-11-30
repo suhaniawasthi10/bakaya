@@ -1,3 +1,4 @@
+import {hindiQuantityDigits} from './hindi.js'
 import {utcDate, paymentQuestions} from './calc.js'
 
 export const SAMPLE = 'Mere teen buyers ne paisa nahi diya. Sharma Garments ko 14 July ko 85 hazaar ka maal bheja tha, bole Diwali ke baad denge. Gupta Traders ko 3 September ko 1 lakh 20 hazaar ka, usme likha tha 30 din. Kapoor Exports ko 20 September ko 95 hazaar ka maal gaya, koi likha nahi, bole agle hafte denge.'
@@ -19,7 +20,13 @@ const datePattern = new RegExp(left + '(?:' + namedDay + '\\s+(' + month + ')|('
   + '|' + left + '(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?' + right, 'giu')
 const relativePattern = /(?<![\p{L}\p{M}])(?:kal|parso[n]?|pichhle hafte|pichle hafte|कल|परसों?|पिछले हफ्ते|yesterday|tomorrow|last week)(?![\p{L}\p{M}])/iu
 const promisePattern = /(?:\b(?:bole|bola|they said|they promised|promised|will pay|diwali ke baad|agle hafte)\b|बोले|कहा|दिवाली के बाद|अगले हफ्ते)/iu
-const noTerms = /(?:koi\s+likha\s+nahi[n]?|kuch\s+likha\s+nahi|zubani|कोई लिख[ाे] नहीं|लिखित (?:में )?नहीं|मौखिक|nothing in writing|no written terms|no written agreement)/iu
+const noTerms = /(?:koi\s+likha\s+nahi[n]?|kuch\s+likha\s+nahi[n]?|zubani|(?:(?:कोई|कुछ)\s+)?लिखित\s+शर्त(?:ें)?\s+नहीं|(?:koi\s+)?likhit\s+shart(?:ein)?\s+nahi[n]?|(?:कोई|कुछ) लिख[ाे] नहीं|(?:शर्तें\s+)?लिखित (?:में )?नहीं|(?:भुगतान की शर्तें\s+|शर्तें\s+)?मौखिक|nothing in writing|no written terms|no written agreement)/iu
+const noTermsReply = new RegExp('^(?:' + noTerms.source + ')(?:\\s+(?:था|थी|थीं|थे|है|हैं|tha|thi|the))?$', 'iu')
+export function saysNoWrittenTerms(text) {
+  return noTermsReply.test(normalize(text).replace(/[.!?।]+$/u, '').trim())
+}
+// A dictated pause can put a delivery's terms in a sentence of their own.
+const termsFollowup = /^(?:भुगतान की शर्तें|शर्तें|मौखिक शर्त|कोई लिखित शर्त|कुछ लिखा नहीं|koi likhit shart|bhugtan ki shart|(?:the )?written|nothing in writing|no written|usme|उसमें|लिखित|koi likha)/iu
 const written = /(?:\b(?:likha|likhit|written)\b|लिखा|लिखित)/iu
 const duration = /(\d+)\s*(?:days?\b|din\b|दिन)/giu
 const repeatDuration = /\b(?:instead|or)\s+\d+|या\s*\d+/iu
@@ -30,12 +37,12 @@ export function normalize(text) {
 }
 
 export function parseDate(text) {
-  const matches = [...normalize(text).matchAll(datePattern)]
+  const source = hindiQuantityDigits(normalize(text))
+  const matches = [...source.matchAll(datePattern)]
   if (matches.length !== 1) return null
   const [, d1, m1, m2, d2, year, dn, mn, yn] = matches[0]
   const day = Number(d1 || d2 || dn)
   const monthNumber = Number(mn || months.get((m1 || m2).toLowerCase()))
-  const source = normalize(text)
   const head = source.slice(0, matches[0].index)
   const tail = source.slice(matches[0].index + matches[0][0].length)
   if (/[/-]$/u.test(head) || /^[/-]/u.test(tail)) return null
@@ -55,7 +62,7 @@ function numeric(str) {
 }
 
 export function parseAmount(text) {
-  const clean = normalize(text).replace(datePattern, ' ').replace(duration, ' ')
+  const clean = hindiQuantityDigits(normalize(text)).replace(datePattern, ' ').replace(duration, ' ')
     .replace(/(?:one|ek|एक)(?=\s+(?:lakhs?|लाख))/giu, '1')
     .replace(/(?:bees|बीस|twenty)(?=\s+(?:hazaar|hazar|हज़ार|हजार|thousand))/giu, '20')
     .replace(/(?:bayalis|बयालीस|forty[- ]two)(?=\s+(?:hazaar|hazar|हज़ार|हजार|thousand))/giu, '42')
@@ -67,6 +74,19 @@ export function parseAmount(text) {
   const [, first, lakhs, extra, thousands] = matches[0]
   const amount = numeric(first) * (lakhs ? 100000 : thousands ? 1000 : 1) + (extra ? numeric(extra) * 1000 : 0)
   return amount > 0 && Number.isSafeInteger(Math.round(amount * 100)) ? amount : null
+}
+
+// A short spoken correction must consist entirely of one amount.
+export function parseAmountAnswer(reply) {
+  const tens = ['twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety']
+  const units = ['one','two','three','four','five','six','seven','eight','nine']
+  const digits = hindiQuantityDigits(normalize(reply).toLowerCase())
+    .replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](one|two|three|four|five|six|seven|eight|nine))?\b/gu,
+      (_, ten, unit) => (tens.indexOf(ten) + 2) * 10 + units.indexOf(unit) + 1)
+    .replace(/^(?:₹|rs\.?|rupees)\s*/u, '').replace(/\s*(?:rupees|रुपये|रुपए)$/u, '')
+  const candidate = digits.replace(/^(?:one|ek|एक)(?=\s)/u, '1').replace(/^(?:bees|बीस)(?=\s)/u, '20')
+  if (!new RegExp('^' + number + '(?:\\s*(?:' + lakh + '(?:\\s+' + number + '\\s*' + thousand + ')?|' + thousand + '))?$', 'iu').test(candidate)) return null
+  return parseAmount(candidate)
 }
 
 const receiptPattern = /(?:\b(?:paid|received|transferred|part[- ]payment|partial payment|mil(?:e|a|i|\s+gay[aei])|aa?ye(?:\s+the)?|de\s+diy[ae]|jama\s+kiy[ae])\b|मिल गए|मिल गये|मिले|मिला|आए थे|आये थे|दे दिए|दे दिये|भुगतान किया)/iu
@@ -128,7 +148,8 @@ function splitReceipt(clause) {
   return [clause.slice(0, cut), clause.slice(cut)]
 }
 
-function readEntry({buyer, rest}) {
+function readEntry({buyer, rest}, collectReceipt) {
+  rest = hindiQuantityDigits(rest)
   const promises = []
   const receipts = []
   const factsParts = []
@@ -158,28 +179,74 @@ function readEntry({buyer, rest}) {
   if (writtenDays > 45) notes.push('Written term ' + writtenDays + ' days. Statutory limit 45 days.')
   // Mask even invalid dates so a broken date cannot become a plausible amount.
   const amountText = facts.replace(/\d+[/-]\d+(?:[/-]\d+)?/g, ' ').replace(datePattern, ' ')
-  let payment
-  if (receipts.length) {
-    const text = receipts.join(' · ')
-    const amounts = [...text.replace(datePattern, ' ').matchAll(moneyPattern)]
-    payment = {amount: parseAmount(text), date: relativePattern.test(text) ? '' : parseDate(text) || '',
-      assignment: 'pending', multiple: receipts.length > 1 || amounts.length > 1, text}
-  }
-  return {buyer, ...(payment && {payment}), amount: parseAmount(amountText), delivery: relative || otherDate ? null : parseDate(facts),
+  receipts.forEach(collectReceipt)
+  return {buyer, amount: parseAmount(amountText), delivery: relative || otherDate ? null : parseDate(facts),
     writtenDays, termsKnown, resolved: '', relative, notes: notes.join(' · ')}
+}
+
+function explicitPayer(text) {
+  const subject = text.match(/^(.+?)\s+(?:(?:has|had)\s+)?(?:paid|transferred)\b/iu)?.[1]
+    ?? text.match(/\bfrom\s+(.+?)(?=\s+on\s+|$)/iu)?.[1]
+    ?? text.match(/^(.+?)\s+(?:ने|से|ne|se)\s+/iu)?.[1]
+  if (!subject || /^(?:they|they said.*|he|she|the buyer|उन्होंने|उनसे|unhone)$/iu.test(subject)) return ''
+  return subject.trim()
+}
+const buyerId = name => normalize(name).toLowerCase().replace(/\s+/gu, ' ')
+
+function attachReceipt(row, payment) {
+  if (row.payment) {
+    row.payment.multiple = true
+    row.payment.text = [row.payment.text, payment.text].filter(Boolean).join(' · ')
+  } else row.payment = payment
+}
+
+export function assignReceipt(rows, receipt, index) {
+  if (!rows[index]?.unassigned?.includes(receipt)) return false
+  attachReceipt(rows[index], receipt.payment)
+  for (const row of rows) {
+    if (row.unassigned) row.unassigned = row.unassigned.filter(item => item !== receipt)
+  }
+  return true
 }
 
 export function parseStory(text) {
   const entries = []
+  const receipts = []
+  const deliveryWords = /(?:\b(?:goods|materials?|items|bill|maal|bheja|gaya)\b|माल|का बिल)/iu
   for (const fragment of fragments(normalize(text))) {
     if (introductions.test(fragment)) continue
+    if (!deliveryWords.test(fragment) && mentionsReceipt(fragment)) {
+      receipts.push({text: fragment, context: entries.length - 1, standalone: true})
+      continue
+    }
     const named = buyerPrefix(fragment)
     if (named) entries.push(named)
-    else if (entries.length && (mentionsReceipt(fragment) || promisePattern.test(fragment.slice(0, 15)) || /^(?:written|nothing in writing|no written|usme|उसमें|लिखित|koi likha)/iu.test(fragment))) {
+    else if (entries.length && (promisePattern.test(fragment.slice(0, 15)) || saysNoWrittenTerms(fragment) || termsFollowup.test(fragment))) {
       entries.at(-1).rest += ' | ' + fragment
     } else entries.push({buyer: '', rest: fragment})
   }
-  return entries.map(readEntry)
+  // Keep an isolated receipt visible even when no delivery was dictated.
+  if (!entries.length && receipts.length) entries.push({buyer: '', rest: ''})
+  const rows = entries.map((entry, context) => readEntry(entry, text => receipts.push({text, context})))
+  for (const receipt of receipts) {
+    const raw = receipt.text
+    const text = hindiQuantityDigits(raw)
+    const payment = {amount: parseAmount(text), date: relativePattern.test(text) ? '' : parseDate(text) || '',
+      assignment: 'pending', multiple: [...text.replace(datePattern, ' ').matchAll(moneyPattern)].length > 1, text: raw}
+    const payer = explicitPayer(raw)
+    const indices = rows.map((_, i) => i)
+    let candidates
+    if (payer) candidates = indices.filter(i => buyerId(rows[i].buyer) === buyerId(payer))
+    else if (receipt.standalone) candidates = indices.filter(i => i <= receipt.context)
+    else candidates = [receipt.context]
+    if (candidates.length === 1) attachReceipt(rows[candidates[0]], payment)
+    else {
+      if (!candidates.length) candidates = indices
+      const item = {payment, candidates}
+      for (const i of candidates) (rows[i].unassigned ??= []).push(item)
+    }
+  }
+  return rows
 }
 
 export function questions(row, asOf, eligible = true) {

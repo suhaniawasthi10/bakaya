@@ -119,3 +119,42 @@ test('Rs. in dictated invoices and receipts does not create phantom deliveries',
     ['Gupta Traders', 35000, '2026-09-03', true, undefined]
   ])
 })
+test('Hindi terms dictated in separate sentences stay with the named deliveries', () => {
+  const story = 'Sharma Garments को चौदह जुलाई को पचासी हज़ार रुपये का माल भेजा। भुगतान की शर्तें मौखिक थीं। 20,000 मिल गए। Gupta Traders को तीन सितंबर को पैंतीस हज़ार का माल भेजा। कोई लिखित शर्त नहीं थी।'
+  assert.deepEqual(parseStory(story).map(r => [r.buyer, r.amount, r.delivery, r.termsKnown, r.payment?.amount]), [
+    ['Sharma Garments', 85000, '2026-07-14', true, 20000], ['Gupta Traders', 35000, '2026-09-03', true, undefined]
+  ])
+})
+
+test('explicit payer resolves across deliveries, including a receipt preceding its invoice', () => {
+  const bills = 'Sharma Garments ko 14 July ko 85000 ka maal gaya. Gupta Traders ko 3 September ko 35000 ka maal gaya.'
+  for (const receipt of ['Sharma Garments paid 20000 on 10 August.', 'Sharma Garments से 20000 मिले।']) {
+    for (const story of [bills + ' ' + receipt, receipt + ' ' + bills]) {
+      const rows = parseStory(story)
+      assert.deepEqual(rows.map(r => r.payment?.amount), [20000, undefined])
+      assert.ok(questions(rows[0], asOf).payment)
+    }
+  }
+})
+
+test('unclear payer and repeated invoices hold candidate notices until allocation', async () => {
+  const {assignReceipt} = await import('../public/parser.js')
+  const bills = 'Sharma ko 14 July ko 85000 ka maal gaya. Gupta ko 3 September ko 35000 ka maal gaya.'
+  for (const story of [bills + ' They paid 20000.', bills + ' Patel paid 20000.', bills.replace('Gupta', 'Sharma') + ' Sharma paid 20000.']) {
+    const rows = parseStory(story)
+    assert.ok(rows.every(row => questions(row, asOf).receiptOwner))
+    assert.throws(() => calculate(rows[1], {asOf, eligible: true}), /unassigned/)
+    assert.ok(assignReceipt(rows, rows[0].unassigned[0], 0))
+    assert.equal(rows[0].payment.amount, 20000)
+    assert.equal(rows[1].payment, undefined)
+    assert.ok(rows.every(row => !questions(row, asOf).receiptOwner))
+  }
+})
+
+test('natural Hindi dictation with separate terms and receipt produces two invoices', () => {
+  const story = 'शर्मा गारमेंट्स को चौदह जुलाई को पचासी हज़ार रुपये का माल भेजा। शर्तें लिखित नहीं थीं। बीस हज़ार रुपये मिल गए। गुप्ता ट्रेडर्स को तीन सितंबर को पैंतीस हज़ार रुपये का माल भेजा। शर्तें लिखित नहीं थीं।'
+  assert.deepEqual(parseStory(story).map(r => [r.buyer, r.amount, r.delivery, r.termsKnown, r.payment?.amount]), [
+    ['शर्मा गारमेंट्स', 85000, '2026-07-14', true, 20000],
+    ['गुप्ता ट्रेडर्स', 35000, '2026-09-03', true, undefined]
+  ])
+})

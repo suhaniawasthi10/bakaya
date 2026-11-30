@@ -2,8 +2,8 @@ export const money = amount => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(amount) ? 0 : 2
 }).format(amount)
 
-export const displayDate = value => new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
+export const displayDate = (value, language = 'en-GB') => new Intl.DateTimeFormat(language, {
+  day: 'numeric', month: language === 'hi-IN' ? 'long' : 'short', year: 'numeric', timeZone: 'UTC'
 }).format(new Date(value + 'T00:00:00Z'))
 
 export function drafts(buyer, entries, asOf, eligible) {
@@ -24,7 +24,7 @@ export function drafts(buyer, entries, asOf, eligible) {
     letter: [displayDate(asOf), 'To ' + buyer + ',', 'Subject — Demand for outstanding payment', basis,
       lines.join('\n'), 'Outstanding principal: ' + money(principal) + '\nEstimated interest: ' + money(interest) + '\nTotal requested: ' + balance,
       'Please pay within 15 days of receipt of this notice.' + recourse, '[Name]' + (eligible ? '\n[Udyam No.]' : ''), footer].join('\n\n'),
-    whatsapp: buyer + ' जी, दिनांक ' + displayDate(asOf) + ' तक बकाया मूलधन ' + money(principal) + ' और अनुमानित ब्याज ' +
-      money(interest) + ' है। कृपया यह संदेश मिलने के 15 दिनों के भीतर कुल ' + balance + ' का भुगतान करें। धन्यवाद, [Name]।'
+    whatsapp: buyer + ' जी, दिनांक ' + displayDate(asOf, 'hi-IN') + ' तक बकाया मूलधन ' + money(principal) + ' और अनुमानित ब्याज ' +
+      money(interest) + ' है। कृपया यह संदेश मिलने के 15 दिनों के भीतर कुल ' + balance + ' का भुगतान करें। धन्यवाद, [नाम]।'
   }
 }

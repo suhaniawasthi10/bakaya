@@ -2,7 +2,7 @@ import {runReview} from './review.js'
 import {createVoice, parseCommand} from './voice.js'
 import {dictateWithWispr, isClientToken} from './wispr.js'
 import {addDays, calculate, totals} from './calc.js'
-import {SAMPLE, ENGLISH_SAMPLE, parseStory, questions} from './parser.js'
+import {SAMPLE, ENGLISH_SAMPLE, parseStory, assignReceipt, questions} from './parser.js'
 import {displayDate, drafts, money} from './notice.js'
 
 const el = id => document.getElementById(id)
@@ -22,6 +22,7 @@ let voiceTarget = 'voiceStatus'
 let externalTurn = null
 let finishRecording = null
 const provider = () => el('voiceInput').value
+const phrase = (english, hindi) => el('language').value === 'hi-IN' ? hindi : english
 function showListening(mode) {
   listening = mode
   const label = {desktop: 'Dictate with Flow', api: 'Record with Wispr', browser: 'Bol kar likho'}
@@ -104,8 +105,7 @@ el('parse').onclick = () => {
   const first = rows.findIndex(row => Object.keys(questions(row, el('asOf').value, eligible())).length)
   if (first >= 0) {
     selectRow(first)
-    readRow()
-    el('guidedStatus').textContent = 'Choose Review by voice to answer the questions.'
+    el('guidedStatus').textContent = phrase('Edit the highlighted fields or choose Review by voice.', 'चुने हुए खाने भरें या बोलकर समीक्षा शुरू करें।')
   }
 }
 function control(caption, action) {
@@ -196,7 +196,7 @@ function paymentReview(row, index, columnCount, errors) {
     return tr
   }
   const label = p.amount ? money(p.amount) : 'this payment'
-  td.append(node('p', 'Was ' + label + ' for this bill?'))
+  td.append(node('p', phrase('Was ' + label + ' for this bill?', 'क्या ' + (p.amount ? label : 'यह भुगतान') + ' इसी बिल के लिए था?')))
   const choices = node('div')
   choices.className = 'buttons'
   for (const [caption, assignment] of [['Yes, this bill', 'confirmed'], ['Unsure / another bill', 'unsure']]) {
@@ -208,9 +208,9 @@ function paymentReview(row, index, columnCount, errors) {
     choices.append(button)
   }
   td.append(choices)
-  td.append(node('p', 'Use Speak command to answer “yes” or “unsure”.'))
+  td.append(node('p', phrase('Use Speak command to answer “yes” or “unsure”.', 'बोलकर जवाब दें: “हाँ” या “पता नहीं”।')))
   if (p.assignment !== 'confirmed') {
-    td.append(node('small', p.assignment === 'unsure' ? 'Buyer on hold. Other buyers can continue.' : errors.payment))
+    td.append(node('small', p.assignment === 'unsure' ? phrase('Buyer on hold. Other buyers can continue.', 'इस खरीदार का नोटिस रोक दिया है। बाकी खरीदारों की समीक्षा जारी रखें।') : phrase(errors.payment, 'भुगतान की पुष्टि तक इस खरीदार का नोटिस रुका है।')))
     return tr
   }
   for (const [key, caption, type, issue] of [
@@ -255,7 +255,20 @@ function renderReview() {
   el('reviewHead').replaceChildren(...columns.map(([, title]) => node('th', title)))
   el('reviewBody').replaceChildren()
   const incompleteBuyers = new Set()
-  const hasReceipts = rows.some(row => row.payment)
+  const owners = el('receiptOwners')
+  owners.replaceChildren()
+  for (const receipt of new Set(rows.flatMap(row => row.unassigned || []))) {
+    const group = node('fieldset')
+    group.append(node('legend', phrase('Which delivery was this payment for?', 'यह भुगतान किस डिलीवरी के लिए था?')))
+    group.append(node('p', receipt.payment.text))
+    for (const index of receipt.candidates) {
+      const row = rows[index]
+      const caption = [index + 1, row.buyer, row.delivery, row.amount && money(row.amount)].filter(Boolean).join(' · ')
+      group.append(control(caption, () => { assignReceipt(rows, receipt, index); active = index; renderReview() }))
+    }
+    owners.append(group)
+  }
+  const hasReceipts = rows.some(row => row.payment || row.unassigned?.length)
   for (const [index, row] of rows.entries()) {
     const tr = node('tr')
     tr.dataset.row = index
@@ -276,7 +289,7 @@ function renderReview() {
   selectRow(active)
   el('rowVoiceStatus').textContent = ''
   const problems = []
-  if (answers.includes(null)) problems.push('Answer all three eligibility questions.')
+  if (answers.includes(null)) problems.push(phrase('Answer all three eligibility questions.', 'पात्रता के तीनों सवालों का जवाब दें।'))
   if (!asOf) problems.push('Choose an as-of date.')
   if (incompleteBuyers.size && (!hasReceipts || incompleteBuyers.has(''))) problems.push('Resolve the highlighted questions or correct the row marked Galat.')
   const rate = el(eligible() ? 'bankRate' : 'contractRate').valueAsNumber
@@ -372,33 +385,22 @@ function readRow() {
   cancelInput()
   const row = rows[active]
   const hindi = el('language').value === 'hi-IN'
-  const issues = questions(row, el('asOf').value, eligible())
-  let prompt = Object.values(issues).join(' ')
-  if (hindi) {
-    const messages = {buyer: 'खरीदार का नाम क्या है?', amount: 'रकम कितनी थी? कृपया पुष्टि करें।',
-      delivery: row.relative ? row.relative + ' से आपका मतलब कौन सी तारीख है?' : 'माल कब गया था? तारीख की पुष्टि करें।',
-      writtenDays: 'क्या भुगतान के दिन लिखित में तय हुए थे?', resolved: 'आपत्ति किस दिन दूर हुई?', contractDue: 'भुगतान की तय तारीख क्या थी?'}
-    prompt = Object.keys(issues).map(key => messages[key]).join(' ')
-  }
+  const lang = el('language').value
   const p = row.payment
-  let paymentSpeech = ''
-  if (p?.multiple) paymentSpeech = hindi ? 'कई भुगतान हैं। पहले उनका मिलान करें।' : issues.payment
-  else if (p && p.assignment !== 'confirmed') paymentSpeech = (p.amount ? money(p.amount) : '') +
-    (hindi ? ' का भुगतान इसी बिल के लिए था? हाँ या पता नहीं कहें।' : ' payment. Was it for this bill? Say yes or unsure.')
-  else if (p) {
-    if (!row.amount || issues.paidAmount) paymentSpeech = hindi ? 'इस बिल के लिए कितनी रकम मिली?' : issues.paidAmount
-    else paymentSpeech = (hindi ? 'भुगतान के बाद बकाया मूलधन ' : 'Principal after payment ') + money(row.amount - p.amount) + '. ' +
-      (issues.paidDate ? (hindi ? 'भुगतान किस तारीख को मिला?' : issues.paidDate) : displayDate(p.date))
-  }
-  // Keep the receipt question last so a short spoken answer has a clear referent.
-  if (!hindi) prompt = Object.entries(issues).filter(([key]) => !['payment','paidAmount','paidDate'].includes(key)).map(([,value]) => value).join(' ')
-  const parts = [row.buyer, row.amount ? money(row.amount) : '', row.delivery ? displayDate(row.delivery) : '',
-    row.termsKnown ? (row.writtenDays ? row.writtenDays + (hindi ? ' दिन लिखित।' : ' written days.') : (hindi ? 'कोई लिखित शर्त नहीं।' : 'No written terms.')) : '',
-    row.resolved ? (hindi ? 'आपत्ति दूर हुई ' : 'Objection resolved ') + displayDate(row.resolved) : '',
-    !eligible() && row.contractDue ? displayDate(row.contractDue) : '', prompt, paymentSpeech, p && (issues.payment || issues.paidDate || issues.paidAmount) ? '' : 'Sahi hai?']
+  const summary = [
+    row.buyer || phrase('Unnamed buyer', 'खरीदार का नाम दर्ज नहीं है'),
+    row.amount ? money(row.amount) : phrase('Bill amount missing', 'बिल की रकम दर्ज नहीं है'),
+    row.delivery ? displayDate(row.delivery, lang) : phrase('Delivery date missing', 'डिलीवरी की तारीख दर्ज नहीं है'),
+    row.termsKnown ? (row.writtenDays ? row.writtenDays + phrase(' written days', ' दिन लिखित') : phrase('No written terms', 'कोई लिखित शर्त नहीं थी')) : phrase('Written terms unconfirmed', 'लिखित शर्तों की पुष्टि बाकी है'),
+    row.resolved && phrase('Objection resolved ', 'आपत्ति दूर हुई ') + displayDate(row.resolved, lang),
+    !eligible() && row.contractDue && displayDate(row.contractDue, lang),
+    p && (p.amount ? money(p.amount) + phrase(' received', ' मिले') : phrase('Payment mentioned', 'भुगतान का ज़िक्र है')),
+    p?.assignment === 'confirmed' && p.date && displayDate(p.date, lang),
+    (p || row.unassigned?.length) && Object.keys(questions(row, el('asOf').value, eligible())).length && phrase('Buyer on hold', 'इस खरीदार का नोटिस रुका है')
+  ].filter(Boolean).join(hindi ? '। ' : '. ')
   voiceTarget = 'rowVoiceStatus'
-  el(voiceTarget).textContent = Object.values(issues).join(' ') || 'Sahi hai?'
-  voice.speak(parts.filter(Boolean).join(' '), el('language').value)
+  el(voiceTarget).textContent = summary
+  voice.speak(summary, lang)
 }
 function rowAction(action, value) {
   const row = rows[active]
@@ -476,22 +478,22 @@ async function externalReply(mode, language, sessionSignal) {
   const token = el('clientToken').value.trim()
   try {
     if (provider() === 'desktop') {
-      phase('Use your Flow shortcut, then choose Use answer')
+      phase(phrase('Use your Flow shortcut, then choose Use answer', 'Flow का शॉर्टकट दबाकर बोलें, फिर जवाब दर्ज करें।'))
       return await desktopReply(signal)
     }
-    phase('Opening microphone for Wispr')
+    phase(phrase('Opening microphone for Wispr', 'माइक्रोफ़ोन चालू हो रहा है।'))
     const text = await dictateWithWispr({token, language, signal, short: mode !== 'story',
       ready(finish) {
         finishRecording = finish
         showListening(mode)
-        phase(mode === 'story' ? 'Recording for Wispr. Choose Finish recording when done.' : 'Listening for Wispr')
+        phase(mode === 'story' ? 'Recording for Wispr. Choose Finish recording when done.' : phrase('Listening for Wispr', 'सुन रहा है।'))
       },
       processing() {
         finishRecording = null
         showListening('')
         if (mode === 'story') el('dictate').textContent = 'Cancel transcription'
         if (mode === 'command') el('command').textContent = 'Cancel transcription'
-        phase('Transcribing with Wispr')
+        phase(phrase('Transcribing with Wispr', 'आपका जवाब लिखा जा रहा है।'))
       }})
     signal.throwIfAborted()
     if (mode !== 'review') phase(text ? 'Transcribed by Wispr Flow.' : 'Wispr returned an empty transcript. Try again.')
@@ -531,7 +533,7 @@ el('guidedReview').onclick = async () => {
   let message
   try {
     message = await runReview({rows, startIndex: active, language, signal: session.signal,
-      audio: {speakAndWait: voice.speakAndWait, listenOnce: provider() === 'browser' ? voice.listenOnce
+      audio: {speakAndWait: voice.speakAndWait, prepareAnswer: provider() === 'desktop' ? desktopReply : null, listenOnce: provider() === 'browser' ? voice.listenOnce
         : (lang, signal) => externalReply('review', lang, signal)}, issuesFor: row => questions(row, el('asOf').value, eligible()),
       select: selectRow, refresh: renderReview,
       status: (phase, text) => { el('guidedStatus').textContent = phase + ' · ' + text },
@@ -543,7 +545,7 @@ el('guidedReview').onclick = async () => {
       }
     })
   } catch (error) {
-    message = 'Voice review paused. ' + error.message
+    message = phrase('Voice review paused. ', 'बोलकर समीक्षा रुक गई है। ') + error.message
   } finally {
     if (reviewSession === session) {
       stopGuidedReview()
@@ -583,6 +585,18 @@ function configureInput() {
   el('guidedReview').disabled = !available || !window.speechSynthesis || !window.SpeechSynthesisUtterance
   showListening('')
 }
+function setReviewLanguage() {
+  el('flowReply').lang = el('language').value
+  el('flowReply').querySelector('label').textContent = phrase('Hold your Flow shortcut (Fn by default), speak, release, then press Enter.', 'Flow का शॉर्टकट (आमतौर पर Fn) दबाकर बोलें, छोड़ें, फिर Enter दबाएँ।')
+  el('flowReply').querySelector('button').textContent = phrase('Use answer', 'जवाब दर्ज करें')
+}
+el('language').onchange = () => {
+  stopAll()
+  el('guidedStatus').textContent = ''
+  setReviewLanguage()
+  renderReview()
+}
+setReviewLanguage()
 el('voiceInput').onchange = () => { stopAll(); el('voiceStatus').textContent = ''; configureInput() }
 el('clientToken').oninput = configureInput
 configureInput()

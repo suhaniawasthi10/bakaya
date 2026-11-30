@@ -1,4 +1,5 @@
-import {parseAmount, parseDate, normalize} from './parser.js'
+import {parseAmountAnswer, parseDate, normalize, saysNoWrittenTerms} from './parser.js'
+import {hindiSpeech} from './hindi.js'
 
 export function parseCommand(transcript, payment) {
   const text = normalize(transcript).toLowerCase().replace(/[.!?।]+$/u, '').trim()
@@ -12,7 +13,7 @@ export function parseCommand(transcript, payment) {
     if (payment.assignment === 'confirmed') {
       const paidAmount = text.match(/^(?:paid amount|payment amount|received(?! on\b)|मिली रकम|भुगतान राशि)\s+(.+)$/u)
       if (paidAmount) {
-        const value = parseAmount(paidAmount[1])
+        const value = parseAmountAnswer(paidAmount[1])
         return value ? {action: 'paidAmount', value} : null
       }
       const paidDate = text.match(/^(?:payment date|paid on|received on|payment ki date|भुगतान की तारीख)\s+(.+)$/u)
@@ -22,7 +23,7 @@ export function parseCommand(transcript, payment) {
         if (paidDate) return null
       }
       if (!(payment.amount > 0)) {
-        const value = parseAmount(text)
+        const value = parseAmountAnswer(text)
         if (value) return {action: 'paidAmount', value}
       }
     }
@@ -33,11 +34,12 @@ export function parseCommand(transcript, payment) {
     agla: 'next', 'अगला': 'next', next: 'next',
     'no written terms': 'noTerms', 'koi likha nahi': 'noTerms', 'कुछ लिखा नहीं': 'noTerms'
   }
+  if (saysNoWrittenTerms(text)) return {action: 'noTerms'}
   if (Object.hasOwn(commands, text)) return {action: commands[text]}
   const date = text.match(/^(?:delivery date|delivery|डिलीवरी|date|तारीख|तारीख़|डेट)\s+(.+)$/u)
   if (date && parseDate(date[1])) return {action: 'delivery', value: parseDate(date[1])}
   const amount = text.match(/^(?:rakam|रकम|रक़म|amount)\s+(.+)$/u)
-  if (amount && parseAmount(amount[1])) return {action: 'amount', value: parseAmount(amount[1])}
+  if (amount && parseAmountAnswer(amount[1])) return {action: 'amount', value: parseAmountAnswer(amount[1])}
   return null
 }
 
@@ -46,14 +48,20 @@ export function createVoice(onStatus, onListening) {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
   let recognizer
   let utterance
+  let voiceTimer
+  const synth = window.speechSynthesis
+  synth?.getVoices?.() // Chrome loads the list asynchronously on the first request.
   function stop() {
     if (recognizer) {
       const running = recognizer
       recognizer = null
       running.abort()
     }
-    utterance = null
-    window.speechSynthesis?.cancel()
+    clearTimeout(voiceTimer)
+    if (utterance || synth?.speaking || synth?.pending) {
+      utterance = null
+      synth?.cancel()
+    }
     onListening('')
   }
   function speak(text, language, finished, failed = onStatus) {
@@ -62,7 +70,7 @@ export function createVoice(onStatus, onListening) {
       failed('Read-back is unavailable on this device. Review the row on screen.')
       return
     }
-    const current = new window.SpeechSynthesisUtterance(text)
+    const current = new window.SpeechSynthesisUtterance(language === 'hi-IN' ? hindiSpeech(text) : text)
     utterance = current
     current.lang = language
     current.onend = () => {
@@ -75,10 +83,27 @@ export function createVoice(onStatus, onListening) {
       utterance = null
       failed('Read-back stopped. Review the row on screen or restart voice review.')
     }
-    window.speechSynthesis.speak(current)
+    function play(deadline) {
+      if (utterance !== current) return
+      const candidates = (synth.getVoices?.() || []).filter(v => v.lang.toLowerCase().split(/[-_]/u)[0] === language.split('-')[0])
+      const exact = candidates.filter(v => v.lang.replace('_','-').toLowerCase() === language.toLowerCase())
+      const voice = exact.find(v => v.localService) || exact[0] || candidates[0]
+      if (voice) current.voice = voice
+      else if (language === 'hi-IN') {
+        if (Date.now() < deadline) {
+          voiceTimer = setTimeout(() => play(deadline), 100)
+          return
+        }
+        utterance = null
+        failed('हिन्दी आवाज़ उपलब्ध नहीं है। Hindi playback needs a Hindi system voice. Enable one, reopen the browser and retry.')
+        return
+      }
+      synth.speak(current)
+    }
+    play(Date.now() + 1500)
   }
 
-  function listen(mode, language, onText, failed = onStatus) {
+  function listen(mode, language, onText, failed = onStatus, ready) {
     stop()
     if (!Recognition) { failed('Use Chrome, or type.'); return }
     const guided = mode === 'review'
@@ -93,6 +118,7 @@ export function createVoice(onStatus, onListening) {
         if (recognizer !== current) return
         if (!guided) onStatus(mode === 'story' ? 'Listening to your story…' : 'Listening for a row command…')
         onListening(mode)
+        ready?.()
       }
       current.onresult = event => {
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -155,14 +181,15 @@ export function createVoice(onStatus, onListening) {
   }
   async function speakAndWait(text, language, signal) {
     // Short utterances also keep long edited notices working in Chrome.
-    const chunks = text.match(/.{1,145}(?:\s+|$)|\S+/gu) || []
+    const spoken = language === 'hi-IN' ? hindiSpeech(text) : text
+    const chunks = spoken.match(/.{1,145}(?:\s+|$)|\S+/gu) || []
     for (const chunk of chunks) {
       await audioTurn(signal, 30000, (done, fail) => speak(chunk.trim(), language, done, fail),
         (_, fail) => fail('Read-back timed out. Review the row on screen or restart voice review.'))
     }
   }
-  function listenOnce(language, signal) {
-    return audioTurn(signal, 15000, (done, fail) => listen('review', language, done, fail), done => done(''))
+  function listenOnce(language, signal, ready) {
+    return audioTurn(signal, 15000, (done, fail) => listen('review', language, done, fail, ready), done => done(''))
   }
   return {available: Boolean(Recognition), guidedAvailable: Boolean(Recognition && window.speechSynthesis && window.SpeechSynthesisUtterance),
     speak, listen, stop, speakAndWait, listenOnce}

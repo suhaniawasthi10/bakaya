@@ -1,4 +1,5 @@
-import {normalize, parseAmount, parseDate} from './parser.js'
+import {assignReceipt, normalize, parseAmountAnswer, parseDate, saysNoWrittenTerms} from './parser.js'
+import {hindiQuantityDigits} from './hindi.js'
 import {parseCommand} from './voice.js'
 import {displayDate, money} from './notice.js'
 
@@ -41,16 +42,11 @@ function invoiceAnswer(field, transcript) {
     return delivery ? {delivery, relative: ''} : null
   }
   if (field === 'writtenDays') {
-    if (/^(?:no|none|nothing in writing|no written terms|koi likha nahi|नहीं|कुछ लिखा नहीं)$/u.test(text)) return {writtenDays: null, termsKnown: true}
-    const days = /^(\d{1,3})(?:\s*(?:days?|din|दिन))?$/u.exec(spokenDate(text))
+    if (/^(?:no|none|नहीं)$/u.test(text) || saysNoWrittenTerms(text)) return {writtenDays: null, termsKnown: true}
+    const days = /^(\d{1,3})(?:\s*(?:days?|din|दिन))?$/u.exec(spokenDate(hindiQuantityDigits(text)))
     return days && Number(days[1]) > 0 ? {writtenDays: Number(days[1]), termsKnown: true} : null
   }
-  const tens = ['twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety']
-  const digits = text.replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](one|two|three|four|five|six|seven|eight|nine))?\b/gu,
-    (_, ten, unit) => (tens.indexOf(ten) + 2) * 10 + (dayNumbers.get(unit) || 0))
-  const amountText = digits.replace(/^(?:₹|rs\.?|rupees)\s*/u, '').replace(/\s*(?:rupees|रुपये|रुपए)$/u, '')
-  if (!/^(?:\d[\d,]*(?:\.\d+)?|one|ek|एक|bees|बीस)\s*(?:(?:lakhs?|लाख)(?:\s+\d+\s*(?:thousand|hazaar|हजार|हज़ार))?|thousand|hazaar|हजार|हज़ार|k)?$/u.test(amountText)) return null
-  const amount = parseAmount(amountText)
+  const amount = parseAmountAnswer(text)
   return amount ? {amount} : null
 }
 
@@ -66,15 +62,39 @@ export async function runReview({rows, startIndex, language, issuesFor, select, 
   async function ask(text, interpret) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const again = phrase('Please try again. ', 'कृपया फिर से बोलें। ')
-      await say((attempt ? again : '') + text)
-      status(phrase('Listening', 'सुन रहा है'), text)
-      const heard = await audio.listenOnce(language, signal)
+      const prompt = (attempt ? again : '') + text
+      let heard
+      if (audio.prepareAnswer) {
+        // Flow inserts text into the focused field. Arm it before playback starts.
+        const reply = audio.prepareAnswer(signal)
+        const playback = say(prompt).then(() => status(phrase('Answer with Flow', 'Flow से जवाब दें'), text))
+        const [answer] = await Promise.all([reply, playback])
+        heard = answer
+      } else {
+        await say(prompt)
+        status(phrase('Opening microphone', 'माइक्रोफ़ोन चालू हो रहा है'), text)
+        heard = await audio.listenOnce(language, signal, () => status(phrase('Listening', 'सुन रहा है'), text))
+      }
       signal.throwIfAborted()
       const answer = interpret(heard)
       if (answer != null) return answer
     }
     throw new Error(phrase('Edit the highlighted delivery or restart voice review.',
       'समीक्षा रुकी है। चुनी हुई पंक्ति सुधारें या बोलकर समीक्षा फिर शुरू करें।'))
+  }
+  const unassigned = new Set(rows.flatMap(row => row.unassigned || []))
+  for (const receipt of unassigned) {
+    const choices = receipt.candidates.map(i => [i + 1, rows[i].buyer, rows[i].delivery].filter(Boolean).join(' '))
+    const prompt = phrase('Which delivery was this payment for? ', 'यह भुगतान किस डिलीवरी के लिए था? ') +
+      receipt.payment.text + '. ' + choices.join('. ') + '. ' +
+      phrase('Say the delivery number or say unsure.', 'डिलीवरी का नंबर बताएं या कहें पता नहीं।')
+    const index = await ask(prompt, text => {
+      if (decision(text) === 'skip') return 'skip'
+      const number = spokenDate(text).replace(/[.!?।]+$/u, '').trim()
+      const i = Number(number) - 1
+      return /^\d+$/u.test(number) && receipt.candidates.includes(i) ? i : null
+    })
+    if (index !== 'skip') { assignReceipt(rows, receipt, index); refresh() }
   }
   const held = new Set()
   const offered = new Set()
@@ -83,7 +103,7 @@ export async function runReview({rows, startIndex, language, issuesFor, select, 
     const row = rows[index]
     const buyer = row.buyer
     const key = buyer.trim().toLocaleLowerCase('en-IN').replace(/\s+/gu, ' ')
-    if (held.has(key)) continue
+    if (held.has(key) || row.unassigned?.length) continue
     select(index)
     let issues = issuesFor(row)
     if (!row.rejected && !row.payment?.multiple && buyer.trim()) {
@@ -135,7 +155,7 @@ export async function runReview({rows, startIndex, language, issuesFor, select, 
     if (payment && !payment.date) {
       const balance = money(row.amount - payment.amount)
       const date = await ask(phrase(buyer + ' has ' + balance + ' principal outstanding after payment. When did the payment arrive?',
-        buyer + ' का भुगतान के बाद बकाया मूलधन ' + balance + ' है। भुगतान किस तारीख को मिला?'), text => receiptDate(text, payment))
+        'अब ' + buyer + ' से ' + balance + ' बकाया है। भुगतान किस तारीख को मिला?'), text => receiptDate(text, payment))
       if (date === 'skip') {
         held.add(key)
         await say(phrase(buyer + '’s notice is on hold until the receipt date is known.',
@@ -149,7 +169,7 @@ export async function runReview({rows, startIndex, language, issuesFor, select, 
     if (draft == null || offered.has(key)) continue
     offered.add(key)
     const receipt = payment ? phrase('Payment received on ' + displayDate(payment.date) + '. ',
-      'भुगतान की तारीख ' + displayDate(payment.date) + '। ') : ''
+      'भुगतान की तारीख ' + displayDate(payment.date, language) + '। ') : ''
     const read = await ask(receipt + phrase(buyer + '’s draft is ready. Shall I read it aloud?',
       buyer + ' का संदेश तैयार है। पढ़कर सुनाऊँ?'), decision)
     if (read === 'yes') await say(draft)

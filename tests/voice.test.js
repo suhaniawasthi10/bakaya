@@ -64,3 +64,20 @@ test('guided audio waits for speaker and microphone end and ignores late events 
   mic.onend()
   await assert.rejects(errorTurn, /denied/)
 })
+
+test('Hindi speech waits for a Hindi voice and pronounces ledger numbers in words', async t => {
+  const prior = globalThis.window
+  t.after(() => { if (prior === undefined) delete globalThis.window; else globalThis.window = prior })
+  const hindi = {name: 'Lekha', lang: 'hi_IN', localService: true}
+  let voices = [{lang: 'en-US'}]
+  let spoken
+  const synth = {getVoices: () => voices, cancel() {}, speak(u) { spoken = u; u.onend() }}
+  globalThis.window = {speechSynthesis: synth, SpeechSynthesisUtterance: class {constructor(text) { this.text = text }}}
+  const audio = createVoice(() => {}, () => {})
+  const turn = audio.speakAndWait('Sharma Garments को ₹20,000 मिले। ₹65,000.50 बाकी। 10 अगस्त 2026।', 'hi-IN', new AbortController().signal)
+  assert.equal(spoken, undefined)
+  voices = [hindi]
+  await turn
+  assert.equal(spoken.voice, hindi)
+  assert.equal(spoken.text, 'Sharma Garments को बीस हज़ार रुपये मिले। पैंसठ हज़ार रुपये और पचास पैसे बाकी। दस अगस्त दो हज़ार छब्बीस।')
+})

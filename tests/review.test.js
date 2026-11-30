@@ -79,3 +79,31 @@ test('spoken receipt dates allow words and repeat a negated date before using it
     assert.match(f.prompts[2], /try again/)
   }
 })
+test('Hindi replies confirm the remaining balance and read back the receipt month in Hindi', async () => {
+  const f = fixture(['हाँ', 'दस अगस्त', 'नहीं', 'नहीं'])
+  f.options.language = 'hi-IN'
+  await runReview(f.options)
+  assert.match(f.prompts[1], /₹65,000 बकाया है। भुगतान किस तारीख को मिला/)
+  assert.match(f.prompts[2], /10 अगस्त 2026/)
+})
+
+test('desktop answer field is ready before each question is spoken', async () => {
+  const f = fixture([])
+  const replies = ['unsure', 'no']
+  const turns = []
+  f.options.audio.prepareAnswer = () => { turns.push('field'); return Promise.resolve(replies.shift()) }
+  f.options.audio.speakAndWait = async text => { if (text.includes('?')) turns.push('question') }
+  await runReview(f.options)
+  assert.deepEqual(turns, ['field', 'question', 'field', 'question'])
+  assert.equal(f.rows[0].payment.assignment, 'unsure')
+})
+
+test('Hindi guided review accepts natural amount, date and no-terms replies', async () => {
+  const f = fixture(['शायद पचासी हज़ार रुपये', 'पचासी हज़ार रुपये।', 'चौदह जुलाई', 'कोई लिखित शर्त नहीं थी।', 'हाँ', 'दस अगस्त', 'नहीं', 'नहीं'])
+  f.options.language = 'hi-IN'
+  Object.assign(f.rows[0], {amount: null, delivery: '', termsKnown: false})
+  await runReview(f.options)
+  const row = f.rows[0]
+  assert.deepEqual([row.amount, row.delivery, row.termsKnown, row.payment.date], [85000, '2026-07-14', true, '2026-08-10'])
+  assert.match(f.prompts[1], /फिर से/)
+})
