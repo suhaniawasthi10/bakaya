@@ -110,3 +110,12 @@ test('a compound receipt cannot silently lose the lakh portion', () => {
   assert.equal(parseAmount('एक लाख बीस हजार'), 120000)
   assert.equal(parseAmount('several lakh twenty thousand'), null)
 })
+
+test('Rs. in dictated invoices and receipts does not create phantom deliveries', () => {
+  const story = 'I sent Sharma Garments goods worth Rs. 85,000 on 14 July, nothing in writing. They paid Rs. 20,000. I sent Gupta Traders goods worth Rs.35,000 on 3 September, nothing in writing.'
+  const rows = parseStory(story)
+  assert.deepEqual(rows.map(r => [r.buyer, r.amount, r.delivery, r.termsKnown, r.payment?.amount]), [
+    ['Sharma Garments', 85000, '2026-07-14', true, 20000],
+    ['Gupta Traders', 35000, '2026-09-03', true, undefined]
+  ])
+})

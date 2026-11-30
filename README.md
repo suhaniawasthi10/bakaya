@@ -36,7 +36,9 @@ Both samples give ₹3,00,000 principal. Sharma’s estimated interest at the de
 
 ## Try a part payment
 
-Dictate “Sharma Garments ko 14 July ko 85 hazaar ka maal gaya, koi likha nahi. Bees hazaar mil gaye. Gupta Traders ko 3 September ko 35 hazaar ka maal gaya, koi likha nahi.” Choose Banao. Use Speak command to answer “yes” or “haan” for Sharma (or choose **Yes, this bill**). The read-back gives ₹65,000 remaining and asks when the payment arrived. Say “payment date 10 August” or enter the date. “Unsure” holds all of Sharma’s rows and still lets you draft Gupta’s notice.
+Dictate “Sharma Garments ko 14 July ko 85 hazaar ka maal gaya, koi likha nahi. Bees hazaar mil gaye. Gupta Traders ko 3 September ko 35 hazaar ka maal gaya, koi likha nahi.” Choose **Banao**, then **Review by voice**. After the prompt finishes and the screen shows Listening, answer “yes” or “haan” for Sharma. Bakaya reads back ₹65,000 remaining. Say “10 August” when asked when it arrived, then “yes” to hear the current draft. Hindi reads the WhatsApp draft and English reads the letter. The review moves to Gupta automatically. Try again with “pata nahi” at the allocation question to hear Sharma’s hold and continue to Gupta.
+
+Review starts at the selected delivery. One unclear or silent answer repeats the question once. Another pauses on that row. For a named buyer, guided review asks for a missing invoice amount, delivery date and written credit terms one at a time. Wait for Listening before answering. Missing buyer names and unusual values still require an on-screen check. **Stop listening**, Escape, switching tabs or editing a field ends the session. Read back, Speak command and typed controls remain available. A real-device microphone and playback rehearsal is needed before recording.
 
 ## Assumptions
 

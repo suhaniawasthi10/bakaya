@@ -52,25 +52,37 @@ export function createVoice(onStatus, onListening) {
       recognizer = null
       running.abort()
     }
+    utterance = null
     window.speechSynthesis?.cancel()
     onListening('')
   }
-  function speak(text, language) {
+  function speak(text, language, finished, failed = onStatus) {
     stop()
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
-      onStatus('Read-back is unavailable on this device. Review the highlighted row on screen.')
+      failed('Read-back is unavailable on this device. Review the row on screen.')
       return
     }
-    utterance = new SpeechSynthesisUtterance(text)
-    utterance.lang = language
-    utterance.onerror = e => {
-      if (!['interrupted', 'canceled'].includes(e.error)) onStatus('Read-back was unavailable. Review the row on screen.')
+    const current = new window.SpeechSynthesisUtterance(text)
+    utterance = current
+    current.lang = language
+    current.onend = () => {
+      if (utterance !== current) return
+      utterance = null
+      finished?.()
     }
-    window.speechSynthesis.speak(utterance)
+    current.onerror = () => {
+      if (utterance !== current) return
+      utterance = null
+      failed('Read-back stopped. Review the row on screen or restart voice review.')
+    }
+    window.speechSynthesis.speak(current)
   }
-  function listen(mode, language, onText) {
+
+  function listen(mode, language, onText, failed = onStatus) {
     stop()
-    if (!Recognition) { onStatus('Use Chrome, or type.'); return }
+    if (!Recognition) { failed('Use Chrome, or type.'); return }
+    const guided = mode === 'review'
+    let answer = null
     try {
       const current = new Recognition()
       recognizer = current
@@ -78,35 +90,80 @@ export function createVoice(onStatus, onListening) {
       current.continuous = mode === 'story'
       current.interimResults = false
       current.onstart = () => {
-        if (recognizer === current) {
-          onStatus(mode === 'story' ? 'Listening to your story…' : 'Listening for a row command…')
-          onListening(mode)
-        }
+        if (recognizer !== current) return
+        if (!guided) onStatus(mode === 'story' ? 'Listening to your story…' : 'Listening for a row command…')
+        onListening(mode)
       }
       current.onresult = event => {
-        if (recognizer !== current) return
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          if (event.results[i].isFinal) onText(event.results[i][0].transcript.trim())
+          if (recognizer !== current || answer !== null) return
+          if (!event.results[i].isFinal) continue
+          const transcript = event.results[i][0].transcript.trim()
+          if (guided) {
+            answer = transcript
+            // Deliver after onend, when the microphone is closed.
+            current.stop()
+          } else onText(transcript)
         }
       }
       current.onerror = event => {
-        if (recognizer !== current || event.error === 'aborted') return
-        onStatus(event.error === 'not-allowed' ? 'Microphone access was denied. Type or use a sample story.'
+        if (recognizer !== current) return
+        // Wait for onend before repeating a silent turn, just as for a final reply.
+        if (guided && event.error === 'no-speech') { answer = ''; return }
+        recognizer = null
+        onListening('')
+        failed(event.error === 'not-allowed' ? 'Microphone access was denied. Edit the row or enable the microphone.'
           : 'Speech input was unavailable (' + event.error + '). Type or edit the row.')
       }
       current.onend = () => {
-        if (recognizer === current) {
-          recognizer = null
-          onListening('')
-          onStatus(null)
-        }
+        if (recognizer !== current) return
+        recognizer = null
+        onListening('')
+        if (guided) onText(answer ?? '')
+        else onStatus(null)
       }
       current.start()
     } catch {
       recognizer = null
       onListening('')
-      onStatus('Speech input could not start. Use Chrome, or type.')
+      failed('Speech input could not start. Use Chrome, or type.')
     }
   }
-  return {available: Boolean(Recognition), speak, listen, stop}
+
+  // Settle once, including when a device never fires its expected terminal event.
+  function audioTurn(signal, timeout, start, onTimeout) {
+    signal.throwIfAborted()
+    return new Promise((resolve, reject) => {
+      let settled = false
+      function finish(callback, value) {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        signal.removeEventListener('abort', cancel)
+        callback(value)
+      }
+      const done = value => finish(resolve, value)
+      const fail = reason => finish(reject, new Error(reason))
+      function cancel() {
+        stop()
+        finish(reject, signal.reason)
+      }
+      const timer = setTimeout(() => { stop(); onTimeout(done, fail) }, timeout)
+      signal.addEventListener('abort', cancel, {once: true})
+      try { start(done, fail) } catch (error) { stop(); fail(error.message) }
+    })
+  }
+  async function speakAndWait(text, language, signal) {
+    // Short utterances also keep long edited notices working in Chrome.
+    const chunks = text.match(/.{1,145}(?:\s+|$)|\S+/gu) || []
+    for (const chunk of chunks) {
+      await audioTurn(signal, 30000, (done, fail) => speak(chunk.trim(), language, done, fail),
+        (_, fail) => fail('Read-back timed out. Review the row on screen or restart voice review.'))
+    }
+  }
+  function listenOnce(language, signal) {
+    return audioTurn(signal, 15000, (done, fail) => listen('review', language, done, fail), done => done(''))
+  }
+  return {available: Boolean(Recognition), guidedAvailable: Boolean(Recognition && window.speechSynthesis && window.SpeechSynthesisUtterance),
+    speak, listen, stop, speakAndWait, listenOnce}
 }

@@ -92,7 +92,9 @@ function buyerPrefix(fragment) {
 
 function fragments(story) {
   const out = []
-  for (const sentence of story.split(/(?<!\d)\.|\.(?!\d)|[।!?\n]+/u)) {
+  // Dictation often writes “Rs. 85,000”. That period belongs to the currency.
+  const sentences = story.replace(/\bRs\.[ \t]*(?=\d)/giu, '₹')
+  for (const sentence of sentences.split(/(?<!\d)\.|\.(?!\d)|[।!?\n]+/u)) {
     const words = sentence.trim().split(/(\s+(?:aur|और|and)\s+)/iu)
     let current = words[0]
     for (let i = 1; i < words.length; i += 2) {

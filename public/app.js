@@ -1,3 +1,4 @@
+import {runReview} from './review.js'
 import {createVoice, parseCommand} from './voice.js'
 import {addDays, calculate, totals} from './calc.js'
 import {SAMPLE, ENGLISH_SAMPLE, parseStory, questions} from './parser.js'
@@ -56,6 +57,8 @@ function clearOutputs() {
   el('copyStatus').textContent = ''
 }
 function resetStory() {
+  stopGuidedReview()
+  el('guidedStatus').textContent = ''
   savedDrafts.clear()
   rows = []
   active = 0
@@ -418,6 +421,63 @@ function rowAction(action, value) {
   renderReview()
   readRow()
 }
+let reviewSession = null
+function stopGuidedReview() {
+  if (!reviewSession) return
+  reviewSession.abort()
+  reviewSession = null
+  el('guidedReview').textContent = 'Review by voice'
+  el('guidedReview').setAttribute('aria-pressed', 'false')
+  el('guidedStatus').textContent = 'Voice review stopped.'
+}
+el('guidedReview').disabled = !voice.guidedAvailable
+if (!voice.guidedAvailable) el('guidedReview').title = 'This browser needs speech recognition and read-back for guided review.'
+el('guidedReview').onclick = async () => {
+  if (reviewSession) { stopGuidedReview(); return }
+  const rate = el(eligible() ? 'bankRate' : 'contractRate').valueAsNumber
+  if (answers.includes(null) || !el('asOf').value || !Number.isFinite(rate) || rate < 0) {
+    el('guidedStatus').textContent = el('reviewStatus').textContent
+    return
+  }
+  voice.stop()
+  const session = new AbortController()
+  reviewSession = session
+  const language = el('language').value
+  el('guidedReview').textContent = 'Stop listening'
+  el('guidedReview').setAttribute('aria-pressed', 'true')
+  el('rowVoiceStatus').textContent = ''
+  let message
+  try {
+    message = await runReview({rows, startIndex: active, language, signal: session.signal,
+      audio: voice, issuesFor: row => questions(row, el('asOf').value, eligible()),
+      select: selectRow, refresh: renderReview,
+      status: (phase, text) => { el('guidedStatus').textContent = phase + ' · ' + text },
+      draftFor: buyer => {
+        if (el('notice').hidden || !recipients.includes(buyer)) return null
+        el('recipient').value = buyer
+        showDraft()
+        return el(language === 'hi-IN' ? 'whatsapp' : 'letter').value
+      }
+    })
+  } catch (error) {
+    message = 'Voice review paused. ' + error.message
+  } finally {
+    if (reviewSession === session) {
+      stopGuidedReview()
+      el('guidedStatus').textContent = message
+    }
+  }
+}
+
+// Manual controls immediately take ownership of the visible row and microphone.
+function manualReview(event) {
+  if (event.target.id !== 'guidedReview' && event.target.closest('input, select, textarea, button')) stopGuidedReview()
+}
+for (const event of ['click', 'focusin', 'input', 'change']) document.addEventListener(event, manualReview, true)
+document.addEventListener('keydown', event => { if (event.key === 'Escape') stopGuidedReview() })
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopGuidedReview() })
+window.addEventListener('pagehide', stopGuidedReview)
+
 if (!voice.available) {
   el('voiceStatus').textContent = 'Use Chrome, or type.'
   el('dictate').disabled = el('command').disabled = true

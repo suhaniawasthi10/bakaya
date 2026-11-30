@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseCommand} from '../public/voice.js'
+import {parseCommand, createVoice} from '../public/voice.js'
 
 test('spoken edits reuse the same parser as typed input', () => {
   assert.deepEqual(parseCommand('date 13 October.'), {action: 'delivery', value: '2026-10-13'})
@@ -22,4 +22,45 @@ test('short receipt answers act only in the payment context', () => {
   }
   assert.deepEqual(parseCommand('delivery date 14 July', p), {action: 'delivery', value: '2026-07-14'})
   assert.deepEqual(parseCommand('received bees hazaar', p), {action: 'paidAmount', value: 20000})
+})
+
+
+test('guided audio waits for speaker and microphone end and ignores late events after cancellation', async t => {
+  let mic, speaker
+  let starts = 0
+  class Mic {
+    start() { mic = this; starts++ }
+    stop() {}
+    abort() { this.onend() }
+  }
+  const previous = globalThis.window
+  globalThis.window = {SpeechRecognition: Mic, SpeechSynthesisUtterance: class {constructor(text) { this.text = text }},
+    speechSynthesis: {speak(u) { speaker = u }, cancel() {}}}
+  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous })
+  const audio = createVoice(() => {}, () => {})
+  const controller = new AbortController()
+  const turn = async () => {
+    await audio.speakAndWait('For this bill?', 'en-IN', controller.signal)
+    return audio.listenOnce('en-IN', controller.signal)
+  }
+  const reply = turn()
+  assert.equal(starts, 0)
+  speaker.onend()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(starts, 1)
+  const send = (m, transcript) => m.onresult({resultIndex: 0, results: [Object.assign([{transcript}], {isFinal:true})]})
+  send(mic, 'yes')
+  send(mic, 'no')
+  mic.onend()
+  assert.equal(await reply, 'yes')
+  const old = mic
+  const cancelled = audio.listenOnce('en-IN', controller.signal)
+  send(old, 'old answer')
+  controller.abort()
+  send(mic, 'late answer')
+  await assert.rejects(cancelled, {name:'AbortError'})
+  const errorTurn = audio.listenOnce('en-IN', new AbortController().signal)
+  mic.onerror({error:'not-allowed'})
+  mic.onend()
+  await assert.rejects(errorTurn, /denied/)
 })
