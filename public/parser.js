@@ -6,7 +6,7 @@ export const ENGLISH_SAMPLE = 'I have three unpaid buyers. I sent Sharma Garment
 const monthNames = [
   'january jan janvari janwari जनवरी', 'february feb farvari farwari फ़रवरी फरवरी',
   'march mar मार्च', 'april apr aprail अप्रैल', 'may mai मई', 'june jun जून',
-  'july jul julai जुलाई', 'august aug agast अगस्त', 'september sept sep sitambar सितंबर सितम्बर सितंबर सितम्बर',
+  'july jul julai जुलाई', 'august aug agast अगस्त', 'september sept sep sitambar सितंबर सितम्बर',
   'october oct aktubar अक्टूबर अक्तूबर', 'november nov navambar नवंबर नवम्बर',
   'december dec disambar दिसंबर दिसम्बर'
 ]
@@ -35,6 +35,11 @@ export function parseDate(text) {
   const [, d1, m1, m2, d2, year, dn, mn, yn] = matches[0]
   const day = Number(d1 || d2 || dn)
   const monthNumber = Number(mn || months.get((m1 || m2).toLowerCase()))
+  const source = normalize(text)
+  const head = source.slice(0, matches[0].index)
+  const tail = source.slice(matches[0].index + matches[0][0].length)
+  if (/[/-]$/u.test(head) || /^[/-]/u.test(tail)) return null
+  if (/^,\s*\d{2,3}\b/u.test(tail) && !year && !yn) return null
   const value = [yn || year || '2026', String(monthNumber).padStart(2, '0'), String(day).padStart(2, '0')].join('-')
   try { utcDate(value); return value } catch { return null }
 }
@@ -51,6 +56,7 @@ function numeric(str) {
 
 export function parseAmount(text) {
   const clean = normalize(text).replace(datePattern, ' ').replace(duration, ' ')
+  if (/(?:\b(?:crores?|millions?|billions?|hundred|dollars?|usd|euros?)\b|करोड़|सौ|[$€£])/iu.test(clean)) return null
   const matches = [...clean.matchAll(moneyPattern)]
   if (matches.length !== 1) return null
   const [, first, lakhs, extra, thousands] = matches[0]
@@ -62,7 +68,7 @@ function buyerPrefix(fragment) {
   const english = fragment.match(/^(?:(?:i|we)\s+)?sent\s+(.+?)\s+(?:goods|items|materials?)\b/iu)
   if (english) return {buyer: english[1].trim(), rest: fragment.slice(english[0].length)}
   const local = fragment.match(/^([^.,।!?\n]+?)\s+(?:ko|se|को|से)(?=\s|$)/iu)
-  if (local && !/\d/.test(local[1]) && !/^(?:(?:they|bole|usme)\b|बोले|उसमें)/iu.test(local[1])) {
+  if (local && !/^\d/u.test(local[1]) && !/^(?:(?:they|bole|usme)\b|बोले|उसमें)/iu.test(local[1])) {
     return {buyer: local[1].trim(), rest: fragment.slice(local[0].length)}
   }
   return null
@@ -87,31 +93,29 @@ function fragments(story) {
 
 function readEntry({buyer, rest}) {
   const promises = []
-  const deliveryParts = []
-  const termsParts = []
-  for (const clause of rest.split(/,(?!\d)|[;。]|\s*\|\s*/u)) {
+  const factsParts = []
+  for (const clause of rest.split(/,(?!\d|\s*\d{4}\b)|[;。]|\s*\|\s*/u)) {
     const index = clause.search(promisePattern)
     let facts = clause
     if (index >= 0) {
       promises.push(clause.slice(index).trim())
       facts = clause.slice(0, index)
     }
-    termsParts.push(facts)
-    deliveryParts.push(facts)
+    factsParts.push(facts)
   }
-  const facts = deliveryParts.join(' ')
-  const termsText = termsParts.join(' ')
+  const facts = factsParts.join(' ')
   const relative = facts.match(relativePattern)?.[0] ?? ''
-  const terms = [...termsText.matchAll(duration)]
-  const explicitNone = noTerms.test(termsText)
-  const hasWritten = written.test(termsText) && terms.length === 1 && !repeatDuration.test(termsText)
+  const otherDate = /(?:invoice\s+(?:date|dated)|invoiced|payment\s+(?:due|date)|due\s+(?:on|date)|objection\s+(?:on|resolved)|बिल की तारीख)/iu.test(facts)
+  const terms = [...facts.matchAll(duration)]
+  const explicitNone = noTerms.test(facts)
+  const hasWritten = written.test(facts) && terms.length === 1 && !repeatDuration.test(facts)
   const writtenDays = !explicitNone && hasWritten ? Number(terms[0][1]) : null
   const termsKnown = explicitNone ? terms.length === 0 : hasWritten
   const notes = [...promises]
   if (writtenDays > 45) notes.push('Written term ' + writtenDays + ' days. Statutory limit 45 days.')
   // Mask even invalid dates so a broken date cannot become a plausible amount.
   const amountText = facts.replace(/\d+[/-]\d+(?:[/-]\d+)?/g, ' ').replace(datePattern, ' ')
-  return {buyer, amount: parseAmount(amountText), delivery: relative ? null : parseDate(facts),
+  return {buyer, amount: parseAmount(amountText), delivery: relative || otherDate ? null : parseDate(facts),
     writtenDays, termsKnown, resolved: '', relative, notes: notes.join(' · ')}
 }
 

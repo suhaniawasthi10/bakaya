@@ -1,5 +1,5 @@
 export const money = amount => new Intl.NumberFormat('en-IN', {
-  style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: 0
+  style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(amount) ? 0 : 2
 }).format(amount)
 
 export const displayDate = value => new Intl.DateTimeFormat('en-GB', {

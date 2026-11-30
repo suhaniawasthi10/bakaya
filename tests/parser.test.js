@@ -63,3 +63,13 @@ test('a dated promise stays in notes and cannot supply a missing delivery date',
   assert.equal(r.delivery, null)
   assert.match(r.notes, /21 July/)
 })
+test('unreadable years, unsupported currency and invoice dates request clarification', () => {
+  for (const value of ['2025-07-03', '14/07/unknown', '14/07/2026/2']) assert.equal(parseDate(value), null)
+  assert.equal(parseAmount('85000 dollars'), null)
+  assert.equal(parseAmount('1 crore'), null)
+  const [r] = parseStory('A1 Garments ko 85000 ka maal gaya, invoice dated 14 July.')
+  assert.equal(r.buyer, 'A1 Garments')
+  assert.equal(r.delivery, null)
+  const [withYear] = parseStory('I sent Gupta Traders goods worth 85000 on July 14, 2025, nothing in writing.')
+  assert.equal(withYear.delivery, '2025-07-14')
+})

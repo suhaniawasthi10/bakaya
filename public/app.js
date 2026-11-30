@@ -60,6 +60,7 @@ function resetStory() {
   rows = []
   active = 0
   el('review').hidden = true
+  el('rowVoiceStatus').textContent = ''
   el('message').textContent = ''
   clearOutputs()
 }
@@ -190,6 +191,7 @@ function renderReview() {
     }
   }
   selectRow(active)
+  el('rowVoiceStatus').textContent = ''
   const problems = []
   if (answers.includes(null)) problems.push('Answer all three eligibility questions.')
   if (!asOf) problems.push('Choose an as-of date.')

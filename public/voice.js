@@ -11,7 +11,7 @@ export function parseCommand(transcript) {
   if (Object.hasOwn(commands, text)) return {action: commands[text]}
   const date = text.match(/^(?:date|तारीख|तारीख़|डेट)\s+(.+)$/u)
   if (date && parseDate(date[1])) return {action: 'delivery', value: parseDate(date[1])}
-  const amount = text.match(/^(?:rakam|rak am|रकम|रक़म|amount)\s+(.+)$/u)
+  const amount = text.match(/^(?:rakam|रकम|रक़म|amount)\s+(.+)$/u)
   if (amount && parseAmount(amount[1])) return {action: 'amount', value: parseAmount(amount[1])}
   return null
 }
