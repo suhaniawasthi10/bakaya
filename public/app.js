@@ -1,3 +1,4 @@
+import {createVoice, parseCommand} from './voice.js'
 import {addDays, calculate, totals} from './calc.js'
 import {SAMPLE, ENGLISH_SAMPLE, parseStory, questions} from './parser.js'
 import {displayDate, drafts, money} from './notice.js'
@@ -14,6 +15,13 @@ const eligible = () => !answers.includes(false)
 let rows = []
 let results = []
 let active = 0
+let listening = ''
+let voiceTarget = 'voiceStatus'
+const voice = createVoice(updateVoiceStatus, mode => {
+  listening = mode
+  el('dictate').textContent = mode === 'story' ? 'Stop listening' : 'Bol kar likho'
+  el('command').textContent = mode === 'command' ? 'Stop listening' : 'Speak command'
+})
 let recipients = []
 let savedDrafts = new Map()
 const fields = [
@@ -57,6 +65,7 @@ function resetStory() {
 }
 for (const [id, sample] of [['sample', SAMPLE], ['english', ENGLISH_SAMPLE]]) {
   el(id).onclick = () => {
+    voice.stop()
     resetStory()
     el('story').value = sample
     el('story').focus()
@@ -64,6 +73,7 @@ for (const [id, sample] of [['sample', SAMPLE], ['english', ENGLISH_SAMPLE]]) {
 }
 el('story').addEventListener('input', resetStory)
 el('parse').onclick = () => {
+  voice.stop()
   resetStory()
   rows = parseStory(el('story').value)
   if (!rows.length) {
@@ -73,6 +83,11 @@ el('parse').onclick = () => {
   }
   renderReview()
   el('review').scrollIntoView({block: 'start'})
+  const first = rows.findIndex(row => Object.keys(questions(row, el('asOf').value, eligible())).length)
+  if (first >= 0) {
+    selectRow(first)
+    readRow()
+  }
 }
 function control(caption, action) {
   const button = node('button', caption)
@@ -82,6 +97,7 @@ function control(caption, action) {
 function changeField(index, key, value) {
   const row = rows[index]
   row[key] = value
+  row.rejected = false
   if (key === 'writtenDays') row.termsKnown = value != null
   if (key === 'amount') row.confirmAmount = false
   if (key === 'delivery') {
@@ -105,7 +121,7 @@ function cellFor(row, index, [key, title, type], errors) {
     input.placeholder = row.termsKnown ? 'None' : 'Days?'
   }
   if (key === 'amount') { input.min = '0.01'; input.step = '0.01' }
-  input.onfocus = () => { active = index }
+  input.onfocus = () => selectRow(index)
   input.oninput = () => {
     clearOutputs()
     el('reviewStatus').textContent = 'Finish editing this field to update the estimate.'
@@ -161,6 +177,7 @@ function renderReview() {
     tr.dataset.row = index
     const errors = questions(row, asOf, eligible())
     issueCount += Object.keys(errors).length
+    if (row.rejected) issueCount++
     for (const column of columns) tr.append(cellFor(row, index, column, errors))
     el('reviewBody').append(tr)
     if (row.notes) {
@@ -172,10 +189,11 @@ function renderReview() {
       el('reviewBody').append(detail)
     }
   }
+  selectRow(active)
   const problems = []
   if (answers.includes(null)) problems.push('Answer all three eligibility questions.')
   if (!asOf) problems.push('Choose an as-of date.')
-  if (issueCount) problems.push('Review ' + issueCount + (issueCount === 1 ? ' highlighted field.' : ' highlighted fields.'))
+  if (issueCount) problems.push('Resolve the highlighted questions or correct the row marked Galat.')
   const rate = el(eligible() ? 'bankRate' : 'contractRate').valueAsNumber
   if (!Number.isFinite(rate) || rate < 0) problems.push('Enter a valid interest rate.')
   el('reviewStatus').textContent = problems.join(' ')
@@ -240,4 +258,99 @@ for (const button of document.querySelectorAll('[data-download]')) button.onclic
   link.download = 'Bakaya-' + el('recipient').value.replace(/[^\p{L}\p{M}\d -]/gu, '') + '-' + key + '.txt'
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function updateVoiceStatus(message) {
+  const status = el(voiceTarget)
+  if (message != null) status.textContent = message
+  else if (status.textContent.startsWith('Listening')) status.textContent = ''
+}
+function selectRow(index) {
+  active = index
+  for (const tr of el('reviewBody').querySelectorAll('[data-row]')) {
+    tr.classList.toggle('current', Number(tr.dataset.row) === active)
+    tr.classList.toggle('rejected', Boolean(rows[Number(tr.dataset.row)].rejected))
+  }
+  el('rowName').textContent = 'Delivery ' + (index + 1) + ' of ' + rows.length + ' · ' + (rows[index].buyer || 'Unnamed buyer')
+}
+function readRow() {
+  const row = rows[active]
+  const hindi = el('language').value === 'hi-IN'
+  const issues = questions(row, el('asOf').value, eligible())
+  let prompt = Object.values(issues).join(' ')
+  if (hindi) {
+    const messages = {buyer: 'खरीदार का नाम क्या है?', amount: 'रकम कितनी थी? कृपया पुष्टि करें।',
+      delivery: row.relative ? row.relative + ' से आपका मतलब कौन सी तारीख है?' : 'माल कब गया था? तारीख की पुष्टि करें।',
+      writtenDays: 'क्या भुगतान के दिन लिखित में तय हुए थे?', resolved: 'आपत्ति किस दिन दूर हुई?', contractDue: 'भुगतान की तय तारीख क्या थी?'}
+    prompt = Object.keys(issues).map(key => messages[key]).join(' ')
+  }
+  const parts = [row.buyer, row.amount ? money(row.amount) : '', row.delivery ? displayDate(row.delivery) : '',
+    row.termsKnown ? (row.writtenDays ? row.writtenDays + (hindi ? ' दिन लिखित।' : ' written days.') : (hindi ? 'कोई लिखित शर्त नहीं।' : 'No written terms.')) : '',
+    row.resolved ? (hindi ? 'आपत्ति दूर हुई ' : 'Objection resolved ') + displayDate(row.resolved) : '',
+    !eligible() && row.contractDue ? displayDate(row.contractDue) : '', prompt, 'Sahi hai?']
+  voiceTarget = 'rowVoiceStatus'
+  el(voiceTarget).textContent = Object.values(issues).join(' ') || 'Sahi hai?'
+  voice.speak(parts.filter(Boolean).join(' '), el('language').value)
+}
+function rowAction(action, value) {
+  const row = rows[active]
+  voice.stop()
+  voiceTarget = 'rowVoiceStatus'
+  if (action === 'next') { selectRow((active + 1) % rows.length); readRow(); return }
+  if (action === 'accept') {
+    const issues = questions(row, el('asOf').value, eligible())
+    if (Object.keys(issues).length) { readRow(); return }
+    row.rejected = false
+    renderReview()
+    if (active + 1 < rows.length) { selectRow(active + 1); readRow() }
+    else el(voiceTarget).textContent = 'Last delivery confirmed.'
+    return
+  }
+  if (action === 'edit') {
+    row.rejected = true
+    renderReview()
+    el('reviewBody').querySelector('[data-row="' + active + '"] input').focus()
+    el(voiceTarget).textContent = 'Edit a field or speak a correction. Choose Sahi to accept the current values.'
+    return
+  }
+  if (action === 'noTerms') {
+    row.writtenDays = null
+    row.termsKnown = true
+    row.rejected = false
+  } else changeField(active, action, value)
+  renderReview()
+  readRow()
+}
+if (!voice.available) {
+  el('voiceStatus').textContent = 'Use Chrome, or type.'
+  el('dictate').disabled = el('command').disabled = true
+}
+el('dictate').onclick = () => {
+  if (listening === 'story') { voice.stop(); el('voiceStatus').textContent = ''; return }
+  voiceTarget = 'voiceStatus'
+  voice.listen('story', el('language').value, text => {
+    el('story').value = [el('story').value.trim(), text].filter(Boolean).join(' ')
+    resetStory()
+  })
+}
+el('read').onclick = readRow
+for (const [id, action] of [['accept', 'accept'], ['edit', 'edit'], ['next', 'next']]) {
+  el(id).onclick = () => rowAction(action)
+}
+el('command').onclick = () => {
+  voiceTarget = 'rowVoiceStatus'
+  if (listening === 'command') { voice.stop(); el(voiceTarget).textContent = ''; return }
+  voice.listen('command', el('language').value, transcript => {
+    const command = parseCommand(transcript)
+    if (command) rowAction(command.action, command.value)
+    else el(voiceTarget).textContent = 'Unrecognised command: “' + transcript + '”. Edit the row or try again.'
+  })
+}
+el('summary').onclick = () => {
+  const total = totals(results)
+  const text = el('language').value === 'hi-IN'
+    ? 'मूलधन ' + money(total.principal) + '। ब्याज ' + money(total.interest) + '। कुल दावा ' + money(total.claim)
+    : 'Principal ' + money(total.principal) + '. Estimated interest ' + money(total.interest) + '. Total claim ' + money(total.claim)
+  voiceTarget = 'reviewStatus'
+  voice.speak(text, el('language').value)
 }
