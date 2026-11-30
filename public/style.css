@@ -1,0 +1,31 @@
+:root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #233d32; background: #f6f4ed; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+.wrap { width: min(1200px, 94%); margin-inline: auto; }
+.mast { padding: 1rem 0; border-bottom: 1px solid #aaa; }
+.mast-inner, .intro, .buttons, .story-tools, footer { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.buttons { justify-content: flex-start; }
+.opening { display: grid; grid-template-columns: 1fr 1.7fr; gap: 1rem; }
+.panel, .assumptions { margin-block: 1rem; padding: 1.5rem; border: 1px solid #babcb0; background: #fffef9; }
+h1,h2 { font-family: Georgia, serif; }
+h2 { margin-top: 0; }
+input,select,textarea,button { font: inherit; color: inherit; }
+input,select,textarea { border: 1px solid #939c90; border-radius: .3rem; padding: .55rem; }
+textarea { width: 100%; resize: vertical; }
+button { cursor: pointer; border: 1px solid #939c90; background: #fffef9; padding: .45rem .85rem; border-radius: .35rem; }
+button[aria-pressed=true], .primary { color: white; background: #234e3e; }
+fieldset { margin: 0 0 .7rem; padding: 0; border: 0; }
+label { display: block; }
+label input,label select,label textarea { display: block; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; text-align: left; }
+th,td { border-bottom: 1px solid #ddd; padding: .5rem; }
+td input { width: 100%; min-width: 7.5rem; }
+small { display: block; }
+.warning, td small { color: #9e311c; }
+input[aria-invalid=true] { background: #fff1ed; border-color: #ae412b; }
+.total-strip { display: flex; gap: 2rem; flex-wrap: wrap; }
+.total-strip strong { display: block; font-size: 1.4rem; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media(max-width:700px) { .opening { display: block; } }

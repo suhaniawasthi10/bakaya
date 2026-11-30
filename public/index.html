@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#203f34">
+  <link rel="icon" href="data:,">
+  <title>Bakaya · Payment ledger</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<header class="mast"><div class="wrap mast-inner"><a class="brand" href="#top"><span class="book" aria-hidden="true"></span> Bakaya <span lang="hi">बकाया</span></a><span class="mast-label">Payment recovery</span></div></header>
+<main id="top" class="wrap">
+  <div class="intro"><div><h1>Your payment ledger</h1><p>Tell your story. Review each unpaid delivery and prepare a demand notice.</p></div><label class="asof">Calculate as of<input id="asOf" type="date" required></label></div>
+  <div class="opening">
+    <section class="gate panel"><h2>Check eligibility</h2><p>Answer for the supplier who made the deliveries.</p>
+      <div id="gates"></div>
+      <p id="gateStatus" role="status"></p>
+      <label id="contractField" hidden>Annual contract interest (%)<input id="contractRate" type="number" value="0" min="0" step="any"></label>
+    </section>
+    <section class="story panel"><h2>Tell your story</h2>
+      <label for="story">Who owes you, how much, and when did you deliver?</label>
+      <textarea id="story" rows="6" placeholder="Sharma Garments ko 14 July ko 85 hazaar ka maal bheja tha…"></textarea>
+      <div class="story-tools"><div class="buttons"><button id="sample">Sample story</button><button id="english">English sample</button></div><button class="quiet" disabled>AI cleanup · key not set</button></div>
+      <p class="hint">Or dictate with Wispr Flow into this box.</p>
+      <div class="buttons story-actions"><button class="primary" id="parse">Banao <span aria-hidden="true">→</span></button></div>
+      <p class="feedback" id="message" role="status"></p>
+    </section>
+  </div>
+  <section class="panel ledger" id="review" hidden><h2>Review deliveries</h2><p>Check each row. Buyer promises do not change the due date.</p>
+    <p>Enter a resolution date only for an objection the buyer made in writing within 15 days.</p>
+    <div class="scroll"><table><caption class="sr">Editable delivery ledger</caption><thead><tr id="reviewHead"></tr></thead><tbody id="reviewBody"></tbody></table></div>
+    <p id="reviewStatus" role="status"></p>
+  </section>
+  <section class="panel" id="results" hidden><h2>Recovery estimate</h2><p id="resultBasis"></p>
+    <div class="total-strip" id="totals"></div><div class="scroll"><table><caption class="sr">Recovery estimate by buyer</caption>
+      <thead><tr><th>Buyer</th><th>Acceptance</th><th>Due date</th><th>Interest starts</th><th>Days overdue</th><th>Interest</th></tr></thead><tbody id="resultBody"></tbody></table></div>
+  </section>
+  <section class="panel" id="notice" hidden><h2>Demand notice</h2><p>Select a buyer and review the wording before sharing.</p>
+    <label>Buyer for this notice<select id="recipient"></select></label>
+    <label>English draft<textarea rows="11" id="letter"></textarea></label>
+    <div class="buttons"><button data-copy="letter">Copy</button><button data-download="letter">Download .txt</button></div>
+    <label>Hindi WhatsApp draft<textarea rows="4" id="whatsapp" lang="hi"></textarea></label>
+    <div class="buttons"><button data-copy="whatsapp">Copy Hindi text</button><button data-download="whatsapp">Download Hindi .txt</button></div>
+    <p id="copyStatus" role="status"></p>
+  </section>
+  <details class="assumptions"><summary>Calculation assumptions</summary>
+    <label>RBI bank rate (%) · verify at rbi.org.in<input id="bankRate" type="number" value="5.75" min="0" step="any"></label>
+    <p>October 2026 reference rate. The estimate uses one editable bank rate for the entire period. Statutory interest uses three times this rate with monthly rests.</p>
+    <p>We count whole calendar months from the interest start date to the as-of date. Short months end on their last day. Remaining elapsed days earn simple interest on the compounded balance, using a 30-day month.</p>
+    <p>Without written terms, payment is due 15 days after acceptance. Written terms are capped at 45 days. Buyer promises do not change the due date. In contract mode, enter the agreed due date and annual simple rate (actual days / 365).</p>
+  </details>
+</main>
+<footer class="wrap"><span>Bakaya · बकाया</span><span>Draft for your review. Not legal advice.</span></footer>
+</body></html>
