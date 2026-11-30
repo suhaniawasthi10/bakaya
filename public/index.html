@@ -22,12 +22,13 @@
     <section class="story panel"><h2>Tell your story</h2>
       <label for="story">Who owes you, how much, and when did you deliver?</label>
       <textarea id="story" rows="6" placeholder="Sharma Garments ko 14 July ko 85 hazaar ka maal bheja tha…"></textarea>
-      <div class="story-tools"><div class="buttons"><button id="sample">Sample story</button><button id="english">English sample</button></div><button class="quiet" disabled>AI cleanup · key not set</button></div>
+      <div class="story-tools"><div class="buttons"><button id="sample">Sample story</button><button id="english">English sample</button><button id="hindiSample" lang="hi">हिन्दी नमूना</button></div><button class="quiet" disabled>AI cleanup · key not set</button></div>
       <label for="voiceInput">Voice input</label>
       <select id="voiceInput"><option value="desktop">Wispr Flow desktop</option><option value="api">Wispr Flow API</option><option value="browser">Browser microphone</option></select>
       <label id="clientSetup" hidden>Wispr client token for this tab<input id="clientToken" type="password" autocomplete="off" spellcheck="false" placeholder="Short-lived client token"></label>
       <p id="inputHint" class="hint"></p>
-      <div class="buttons story-actions"><button class="primary" id="parse">Banao <span aria-hidden="true">→</span></button><button id="dictate">Bol kar likho</button><select id="language" aria-label="Speech language"><option value="hi-IN">हिन्दी</option><option value="en-IN">English (India)</option></select></div>
+      <label class="auto-review"><input id="autoReview" type="checkbox" checked> Start voice review when I choose Banao</label>
+      <div class="buttons story-actions"><button class="primary" id="parse">Banao <span aria-hidden="true">→</span></button><button id="restoreStory" hidden>Return to reviewed story</button><button id="dictate">Bol kar likho</button><select id="language" aria-label="Speech language"><option value="hi-IN">हिन्दी</option><option value="en-IN">English (India)</option></select></div>
       <p class="feedback" id="voiceStatus" role="status"></p>
       <p class="feedback" id="message" role="status"></p>
     </section>

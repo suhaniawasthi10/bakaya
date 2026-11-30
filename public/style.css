@@ -59,6 +59,9 @@ textarea { display: block; width: 100%; resize: vertical; }
 .buttons { justify-content: flex-start; gap: .5rem; }
 .story-tools .buttons button { font-size: .83rem; padding: .38rem .68rem; }
 .quiet { border: 0; background: transparent; padding: .3rem 0; font-size: .78rem; }
+.auto-review { display: inline-flex; align-items: center; gap: .4rem; margin-bottom: .65rem; }
+#receiptOwners legend { float: none; width: auto; }
+#receiptOwners button { width: auto; margin: 0 .4rem .4rem 0; padding-inline: .65rem; border: 1px solid var(--rule); border-radius: .3rem; }
 .story-actions { border-top: 1px solid var(--rule); padding-top: 1rem; }
 .story-actions .primary { min-width: 7.2rem; font-weight: 650; }
 .primary span { margin-left: .7rem; }

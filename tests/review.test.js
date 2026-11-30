@@ -107,3 +107,16 @@ test('Hindi guided review accepts natural amount, date and no-terms replies', as
   assert.deepEqual([row.amount, row.delivery, row.termsKnown, row.payment.date], [85000, '2026-07-14', true, '2026-08-10'])
   assert.match(f.prompts[1], /फिर से/)
 })
+
+test('Hindi list allocation asks by bill amount and takes one spoken choice before the date', async () => {
+  const f = fixture(['एक', 'दस अगस्त', 'नहीं', 'नहीं'])
+  f.options.language = 'hi-IN'
+  const rows = parseStory('- Sharma Garments को 14 जुलाई को ₹85,000 का माल भेजा। शर्त लिखित नहीं थी।\n- ₹20,000 मिल गए Gupta Traders को।\n- 3 सितंबर को ₹35,000 का माल भेजा। शर्त लिखित नहीं थी।')
+  await runReview({...f.options, rows})
+  assert.match(f.prompts[0], /₹20,000 किस बिल के लिए मिले/)
+  assert.match(f.prompts[0], /₹85,000 वाले बिल के लिए 1/)
+  assert.doesNotMatch(f.prompts[0], /Gupta|Sharma|2026/)
+  assert.match(f.prompts[1], /₹65,000 बकाया/)
+  assert.equal(rows[0].payment.date, '2026-08-10')
+  assert.equal(rows[1].payment, undefined)
+})

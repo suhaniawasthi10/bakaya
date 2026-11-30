@@ -158,3 +158,16 @@ test('natural Hindi dictation with separate terms and receipt produces two invoi
     ['गुप्ता ट्रेडर्स', 35000, '2026-09-03', true, undefined]
   ])
 })
+
+test('Flow list with a misplaced buyer heading preserves two deliveries and asks which bill was paid', () => {
+  const rows = parseStory(`- Sharma Garments को 14 जुलाई को ₹85,000 का माल भेजा। शर्त लिखित नहीं थी।
+- ₹20,000 मिल गए Gupta Traders को।
+- 3 सितंबर को ₹35,000 का माल भेजा। शर्त लिखित नहीं थी।`)
+  assert.deepEqual(rows.map(r => [r.buyer, r.delivery, r.amount, r.termsKnown]), [
+    ['Sharma Garments', '2026-07-14', 85000, true], ['Gupta Traders', '2026-09-03', 35000, true]
+  ])
+  const receipt = rows[0].unassigned[0]
+  assert.equal(receipt.payment.amount, 20000)
+  assert.equal(receipt, rows[1].unassigned[0])
+  assert.ok(rows.every(r => !r.payment && questions(r, asOf).receiptOwner))
+})

@@ -50,6 +50,20 @@ function invoiceAnswer(field, transcript) {
   return amount ? {amount} : null
 }
 
+// A desktop dictation field can be ready during playback. Microphones wait for silence.
+export async function askWithAudio(audio, prompt, language, signal, onSpoken, onListening) {
+  if (audio.prepareAnswer) {
+    const reply = audio.prepareAnswer(signal)
+    const playback = audio.speakAndWait(prompt, language, signal).then(onSpoken)
+    const [answer] = await Promise.all([reply, playback])
+    return answer
+  }
+  await audio.speakAndWait(prompt, language, signal)
+  signal.throwIfAborted()
+  onSpoken?.()
+  return audio.listenOnce(language, signal, onListening)
+}
+
 // Each answer belongs to one awaited question. Recheck cancellation before using it.
 export async function runReview({rows, startIndex, language, issuesFor, select, refresh, draftFor, audio, status, signal}) {
   const phrase = (en, hi) => language === 'hi-IN' ? hi : en
@@ -63,18 +77,11 @@ export async function runReview({rows, startIndex, language, issuesFor, select, 
     for (let attempt = 0; attempt < 2; attempt++) {
       const again = phrase('Please try again. ', 'कृपया फिर से बोलें। ')
       const prompt = (attempt ? again : '') + text
-      let heard
-      if (audio.prepareAnswer) {
-        // Flow inserts text into the focused field. Arm it before playback starts.
-        const reply = audio.prepareAnswer(signal)
-        const playback = say(prompt).then(() => status(phrase('Answer with Flow', 'Flow से जवाब दें'), text))
-        const [answer] = await Promise.all([reply, playback])
-        heard = answer
-      } else {
-        await say(prompt)
-        status(phrase('Opening microphone', 'माइक्रोफ़ोन चालू हो रहा है'), text)
-        heard = await audio.listenOnce(language, signal, () => status(phrase('Listening', 'सुन रहा है'), text))
-      }
+      signal.throwIfAborted()
+      status(phrase('Speaking', 'बोल रहा है'), prompt)
+      const ready = audio.prepareAnswer ? phrase('Answer with Flow', 'Flow से जवाब दें') : phrase('Opening microphone', 'माइक्रोफ़ोन चालू हो रहा है')
+      const heard = await askWithAudio(audio, prompt, language, signal,
+        () => status(ready, text), () => status(phrase('Listening', 'सुन रहा है'), text))
       signal.throwIfAborted()
       const answer = interpret(heard)
       if (answer != null) return answer
@@ -84,17 +91,32 @@ export async function runReview({rows, startIndex, language, issuesFor, select, 
   }
   const unassigned = new Set(rows.flatMap(row => row.unassigned || []))
   for (const receipt of unassigned) {
-    const choices = receipt.candidates.map(i => [i + 1, rows[i].buyer, rows[i].delivery].filter(Boolean).join(' '))
-    const prompt = phrase('Which delivery was this payment for? ', 'यह भुगतान किस डिलीवरी के लिए था? ') +
-      receipt.payment.text + '. ' + choices.join('. ') + '. ' +
-      phrase('Say the delivery number or say unsure.', 'डिलीवरी का नंबर बताएं या कहें पता नहीं।')
+    const paid = receipt.payment.amount ? money(receipt.payment.amount) : phrase('the payment', 'यह भुगतान')
+    const choices = receipt.candidates.map(i => {
+      const row = rows[i]
+      const sameAmount = receipt.candidates.some(other => other !== i && rows[other].amount === row.amount)
+      const label = row.amount && !sameAmount ? money(row.amount) :
+        [row.buyer, row.delivery && displayDate(row.delivery, language), row.amount && money(row.amount)].filter(Boolean).join(' ')
+      return phrase('For ' + (label || 'delivery') + ', say ' + (i + 1) + '.',
+        (label || 'इस डिलीवरी') + ' वाले बिल के लिए ' + (i + 1) + ' कहें।')
+    })
+    const prompt = phrase('Which bill was ' + paid + ' for? ', paid + ' किस बिल के लिए मिले? ') +
+      choices.join(' ') + phrase(' Or say unsure.', ' या कहें पता नहीं।')
     const index = await ask(prompt, text => {
       if (decision(text) === 'skip') return 'skip'
+      const name = normalize(text).toLowerCase().replace(/[.!?।]+$/u, '').trim()
+      const named = receipt.candidates.filter(i => rows[i].buyer && rows[i].buyer.toLowerCase() === name)
+      if (named.length === 1) return named[0]
       const number = spokenDate(text).replace(/[.!?।]+$/u, '').trim()
       const i = Number(number) - 1
       return /^\d+$/u.test(number) && receipt.candidates.includes(i) ? i : null
     })
-    if (index !== 'skip') { assignReceipt(rows, receipt, index); refresh() }
+    if (index === 'skip') {
+      await say(phrase('These bills are on hold until the payment is identified.', 'भुगतान की पहचान होने तक ये बिल रुके रहेंगे।'))
+    } else if (assignReceipt(rows, receipt, index)) {
+      if (!rows[index].payment.multiple) rows[index].payment.assignment = 'confirmed'
+      refresh()
+    }
   }
   const held = new Set()
   const offered = new Set()

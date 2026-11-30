@@ -1,8 +1,8 @@
-import {runReview} from './review.js'
+import {askWithAudio, runReview} from './review.js'
 import {createVoice, parseCommand} from './voice.js'
 import {dictateWithWispr, isClientToken} from './wispr.js'
 import {addDays, calculate, totals} from './calc.js'
-import {SAMPLE, ENGLISH_SAMPLE, parseStory, assignReceipt, questions} from './parser.js'
+import {SAMPLE, ENGLISH_SAMPLE, HINDI_FLOW_SAMPLE, parseStory, assignReceipt, questions} from './parser.js'
 import {displayDate, drafts, money} from './notice.js'
 
 const el = id => document.getElementById(id)
@@ -15,6 +15,7 @@ const gateTitles = ['Udyam registered?', 'Registered before the first supply?', 
 const answers = [null, null, null]
 const eligible = () => !answers.includes(false)
 let rows = []
+let parsedStory = ''
 let results = []
 let active = 0
 let listening = ''
@@ -71,40 +72,54 @@ function clearOutputs() {
   el('results').hidden = el('notice').hidden = true
   el('copyStatus').textContent = ''
 }
-function resetStory() {
+function storyChanged() {
   stopGuidedReview()
-  el('guidedStatus').textContent = ''
-  savedDrafts.clear()
-  rows = []
-  active = 0
-  el('review').hidden = true
-  el('rowVoiceStatus').textContent = ''
-  el('message').textContent = ''
-  clearOutputs()
+  const changed = Boolean(rows.length && el('story').value.trim() !== parsedStory)
+  el('parse').textContent = changed ? 'Replace reviewed ledger' : 'Banao →'
+  el('restoreStory').hidden = !changed
+  el('guidedStatus').textContent = el('rowVoiceStatus').textContent = ''
+  el('message').textContent = changed ? 'Your reviewed ledger is saved in this tab. Replacing it starts a new review and clears its draft edits.' : ''
+  if (changed || !rows.length) {
+    el('review').hidden = true
+    clearOutputs()
+  } else renderReview()
 }
-for (const [id, sample] of [['sample', SAMPLE], ['english', ENGLISH_SAMPLE]]) {
+el('restoreStory').onclick = () => {
+  el('story').value = parsedStory
+  storyChanged()
+}
+for (const [id, sample] of [['sample', SAMPLE], ['english', ENGLISH_SAMPLE], ['hindiSample', HINDI_FLOW_SAMPLE]]) {
   el(id).onclick = () => {
     cancelInput()
-    resetStory()
     el('story').value = sample
+    storyChanged()
     el('story').focus()
   }
 }
-el('story').addEventListener('input', resetStory)
+el('story').addEventListener('input', storyChanged)
 el('parse').onclick = () => {
   cancelInput()
-  resetStory()
-  rows = parseStory(el('story').value)
-  if (!rows.length) {
-    el('message').textContent = 'Tell us about at least one delivery, or load a sample story.'
-    el('story').focus()
-    return
+  stopGuidedReview()
+  const story = el('story').value.trim()
+  if (!rows.length || story !== parsedStory) {
+    const parsed = parseStory(story)
+    if (!parsed.length) {
+      el('message').textContent = 'Tell us about at least one delivery, or load a sample story.'
+      el('story').focus()
+      return
+    }
+    rows = parsed
+    parsedStory = story
+    savedDrafts.clear()
+    active = 0
+    const first = rows.findIndex(row => Object.keys(questions(row, el('asOf').value, eligible())).length)
+    if (first >= 0) active = first
   }
-  renderReview()
+  storyChanged()
   el('review').scrollIntoView({block: 'start'})
-  const first = rows.findIndex(row => Object.keys(questions(row, el('asOf').value, eligible())).length)
-  if (first >= 0) {
-    selectRow(first)
+  if (el('autoReview').checked && !el('guidedReview').disabled) {
+    startGuidedReview()
+  } else if (Object.keys(questions(rows[active], el('asOf').value, eligible())).length) {
     el('guidedStatus').textContent = phrase('Edit the highlighted fields or choose Review by voice.', 'चुने हुए खाने भरें या बोलकर समीक्षा शुरू करें।')
   }
 }
@@ -248,7 +263,7 @@ function buyerKey(row) {
 }
 function renderReview() {
   clearOutputs()
-  if (!rows.length) return
+  if (!rows.length || el('story').value.trim() !== parsedStory) return
   const asOf = el('asOf').value
   const columns = eligible() ? fields : [...fields, ['contractDue', 'Contract due date', 'date']]
   el('review').hidden = false
@@ -326,7 +341,9 @@ function showResults(asOf, hasHolds) {
   })
   recipients = [...new Set(rows.filter((row, i) => results[i]?.overdue > 0 && results[i].claim > 0).map(row => row.buyer))]
   if (!recipients.length) { el('reviewStatus').textContent += ' No overdue amount to request for the reviewed deliveries.'; return }
+  const selected = el('recipient').value
   el('recipient').replaceChildren(...recipients.map(name => node('option', name)))
+  if (recipients.includes(selected)) el('recipient').value = selected
   el('notice').hidden = false
   showDraft()
 }
@@ -381,13 +398,12 @@ function selectRow(index) {
   el('addPayment').hidden = Boolean(rows[index].payment)
   el('rowName').textContent = 'Delivery ' + (index + 1) + ' of ' + rows.length + ' · ' + (rows[index].buyer || 'Unnamed buyer')
 }
-function readRow() {
-  cancelInput()
+function rowSummary() {
   const row = rows[active]
   const hindi = el('language').value === 'hi-IN'
   const lang = el('language').value
   const p = row.payment
-  const summary = [
+  return [
     row.buyer || phrase('Unnamed buyer', 'खरीदार का नाम दर्ज नहीं है'),
     row.amount ? money(row.amount) : phrase('Bill amount missing', 'बिल की रकम दर्ज नहीं है'),
     row.delivery ? displayDate(row.delivery, lang) : phrase('Delivery date missing', 'डिलीवरी की तारीख दर्ज नहीं है'),
@@ -395,9 +411,15 @@ function readRow() {
     row.resolved && phrase('Objection resolved ', 'आपत्ति दूर हुई ') + displayDate(row.resolved, lang),
     !eligible() && row.contractDue && displayDate(row.contractDue, lang),
     p && (p.amount ? money(p.amount) + phrase(' received', ' मिले') : phrase('Payment mentioned', 'भुगतान का ज़िक्र है')),
+    p?.assignment === 'confirmed' && p.amount > 0 && p.amount <= row.amount && phrase('Principal after payment ', 'भुगतान के बाद बकाया मूलधन ') + money(row.amount - p.amount),
     p?.assignment === 'confirmed' && p.date && displayDate(p.date, lang),
     (p || row.unassigned?.length) && Object.keys(questions(row, el('asOf').value, eligible())).length && phrase('Buyer on hold', 'इस खरीदार का नोटिस रुका है')
   ].filter(Boolean).join(hindi ? '। ' : '. ')
+}
+function readRow() {
+  cancelInput()
+  const lang = el('language').value
+  const summary = rowSummary()
   voiceTarget = 'rowVoiceStatus'
   el(voiceTarget).textContent = summary
   voice.speak(summary, lang)
@@ -440,6 +462,7 @@ function rowAction(action, value) {
   readRow()
 }
 let reviewSession = null
+let readbackSession = null
 function desktopReply(signal) {
   const form = el('flowReply')
   const input = el('replyText')
@@ -507,7 +530,17 @@ async function externalReply(mode, language, sessionSignal) {
   }
 }
 
+function reviewAudio(mode) {
+  return {speakAndWait: voice.speakAndWait, prepareAnswer: provider() === 'desktop' ? desktopReply : null,
+    listenOnce: provider() === 'browser' ? voice.listenOnce : (lang, signal) => externalReply(mode, lang, signal)}
+}
+
 function stopGuidedReview() {
+  if (readbackSession) {
+    readbackSession.abort()
+    readbackSession = null
+    cancelInput()
+  }
   if (!reviewSession) return
   reviewSession.abort()
   cancelInput()
@@ -516,8 +549,8 @@ function stopGuidedReview() {
   el('guidedReview').setAttribute('aria-pressed', 'false')
   el('guidedStatus').textContent = 'Voice review stopped.'
 }
-el('guidedReview').onclick = async () => {
-  if (reviewSession) { stopGuidedReview(); return }
+el('guidedReview').onclick = () => reviewSession ? stopGuidedReview() : startGuidedReview()
+async function startGuidedReview() {
   const rate = el(eligible() ? 'bankRate' : 'contractRate').valueAsNumber
   if (answers.includes(null) || !el('asOf').value || !Number.isFinite(rate) || rate < 0) {
     el('guidedStatus').textContent = el('reviewStatus').textContent
@@ -533,8 +566,7 @@ el('guidedReview').onclick = async () => {
   let message
   try {
     message = await runReview({rows, startIndex: active, language, signal: session.signal,
-      audio: {speakAndWait: voice.speakAndWait, prepareAnswer: provider() === 'desktop' ? desktopReply : null, listenOnce: provider() === 'browser' ? voice.listenOnce
-        : (lang, signal) => externalReply('review', lang, signal)}, issuesFor: row => questions(row, el('asOf').value, eligible()),
+      audio: reviewAudio('review'), issuesFor: row => questions(row, el('asOf').value, eligible()),
       select: selectRow, refresh: renderReview,
       status: (phase, text) => { el('guidedStatus').textContent = phase + ' · ' + text },
       draftFor: buyer => {
@@ -616,10 +648,38 @@ el('dictate').onclick = () => {
   listenFor('story', text => {
     if (!text) return
     el('story').value = [el('story').value.trim(), text].filter(Boolean).join(' ')
-    resetStory()
+    storyChanged()
   })
 }
-el('read').onclick = readRow
+el('read').onclick = async () => {
+  cancelInput()
+  const session = new AbortController()
+  readbackSession = session
+  voiceTarget = 'rowVoiceStatus'
+  const target = rows[active]
+  const lang = el('language').value
+  const prompt = rowSummary() + phrase('. Is that correct? Choose Sahi or Galat.', '। सही है? सही या गलत चुनें।')
+  el(voiceTarget).textContent = prompt
+  try {
+    if (el('command').disabled) {
+      await voice.speakAndWait(prompt, lang, session.signal)
+      return
+    }
+    const answer = await askWithAudio(reviewAudio('command'), prompt, lang, session.signal, undefined, () => {
+      el(voiceTarget).textContent = phrase('Listening for Sahi or Galat.', 'सही या गलत बोलें।')
+    })
+    session.signal.throwIfAborted()
+    if (rows[active] !== target) return
+    const text = answer.trim().toLowerCase().replace(/[.!?।]+$/u, '')
+    if (/^(?:yes|haan|हाँ|हां|sahi|सही|correct)$/u.test(text)) rowAction('accept')
+    else if (/^(?:no|nahi|नहीं|galat|गलत|wrong)$/u.test(text)) rowAction('edit')
+    else el(voiceTarget).textContent = phrase('Choose Sahi or Galat for this delivery.', 'इस डिलीवरी के लिए सही या गलत चुनें।')
+  } catch (error) {
+    if (!session.signal.aborted) el(voiceTarget).textContent = error.message
+  } finally {
+    if (readbackSession === session) { readbackSession = null; session.abort() }
+  }
+}
 el('addPayment').onclick = () => {
   const row = rows[active]
   if (!row.payment) row.payment = {assignment: 'pending', amount: null, date: ''}

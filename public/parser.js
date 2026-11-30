@@ -4,6 +4,10 @@ import {utcDate, paymentQuestions} from './calc.js'
 export const SAMPLE = 'Mere teen buyers ne paisa nahi diya. Sharma Garments ko 14 July ko 85 hazaar ka maal bheja tha, bole Diwali ke baad denge. Gupta Traders ko 3 September ko 1 lakh 20 hazaar ka, usme likha tha 30 din. Kapoor Exports ko 20 September ko 95 hazaar ka maal gaya, koi likha nahi, bole agle hafte denge.'
 export const ENGLISH_SAMPLE = 'I have three unpaid buyers. I sent Sharma Garments goods worth 85,000 rupees on 14 July. They said they will pay after Diwali. I sent Gupta Traders goods worth 1 lakh 20 thousand on 3 September, and the written terms were 30 days. I sent Kapoor Exports goods worth 95,000 on 20 September, nothing in writing, they said next week.'
 
+export const HINDI_FLOW_SAMPLE = `- Sharma Garments को 14 जुलाई को ₹85,000 का माल भेजा। शर्त लिखित नहीं थी।
+- ₹20,000 मिल गए Gupta Traders को।
+- 3 सितंबर को ₹35,000 का माल भेजा। शर्त लिखित नहीं थी।`
+
 const monthNames = [
   'january jan janvari janwari जनवरी', 'february feb farvari farwari फ़रवरी फरवरी',
   'march mar मार्च', 'april apr aprail अप्रैल', 'may mai मई', 'june jun जून',
@@ -20,7 +24,7 @@ const datePattern = new RegExp(left + '(?:' + namedDay + '\\s+(' + month + ')|('
   + '|' + left + '(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?' + right, 'giu')
 const relativePattern = /(?<![\p{L}\p{M}])(?:kal|parso[n]?|pichhle hafte|pichle hafte|कल|परसों?|पिछले हफ्ते|yesterday|tomorrow|last week)(?![\p{L}\p{M}])/iu
 const promisePattern = /(?:\b(?:bole|bola|they said|they promised|promised|will pay|diwali ke baad|agle hafte)\b|बोले|कहा|दिवाली के बाद|अगले हफ्ते)/iu
-const noTerms = /(?:koi\s+likha\s+nahi[n]?|kuch\s+likha\s+nahi[n]?|zubani|(?:(?:कोई|कुछ)\s+)?लिखित\s+शर्त(?:ें)?\s+नहीं|(?:koi\s+)?likhit\s+shart(?:ein)?\s+nahi[n]?|(?:कोई|कुछ) लिख[ाे] नहीं|(?:शर्तें\s+)?लिखित (?:में )?नहीं|(?:भुगतान की शर्तें\s+|शर्तें\s+)?मौखिक|nothing in writing|no written terms|no written agreement)/iu
+const noTerms = /(?:koi\s+likha\s+nahi[n]?|kuch\s+likha\s+nahi[n]?|zubani|(?:(?:कोई|कुछ)\s+)?लिखित\s+शर्त(?:ें)?\s+नहीं|(?:koi\s+)?likhit\s+shart(?:ein)?\s+nahi[n]?|(?:कोई|कुछ) लिख[ाे] नहीं|(?:शर्त(?:ें)?\s+)?लिखित (?:में )?नहीं|(?:भुगतान की शर्तें\s+|शर्तें\s+)?मौखिक|nothing in writing|no written terms|no written agreement)/iu
 const noTermsReply = new RegExp('^(?:' + noTerms.source + ')(?:\\s+(?:था|थी|थीं|थे|है|हैं|tha|thi|the))?$', 'iu')
 export function saysNoWrittenTerms(text) {
   return noTermsReply.test(normalize(text).replace(/[.!?।]+$/u, '').trim())
@@ -113,7 +117,7 @@ function buyerPrefix(fragment) {
 function fragments(story) {
   const out = []
   // Dictation often writes “Rs. 85,000”. That period belongs to the currency.
-  const sentences = story.replace(/\bRs\.[ \t]*(?=\d)/giu, '₹')
+  const sentences = story.replace(/^[ \t]*(?:[-*•]|\d{1,2}[.)])[ \t]+/gmu, '').replace(/\bRs\.[ \t]*(?=\d)/giu, '₹')
   for (const sentence of sentences.split(/(?<!\d)\.|\.(?!\d)|[।!?\n]+/u)) {
     const words = sentence.trim().split(/(\s+(?:aur|और|and)\s+)/iu)
     let current = words[0]
@@ -213,10 +217,23 @@ export function parseStory(text) {
   const entries = []
   const receipts = []
   const deliveryWords = /(?:\b(?:goods|materials?|items|bill|maal|bheja|gaya)\b|माल|का बिल)/iu
-  for (const fragment of fragments(normalize(text))) {
+  const parts = fragments(normalize(text))
+  for (let i = 0; i < parts.length; i++) {
+    const fragment = parts[i]
     if (introductions.test(fragment)) continue
     if (!deliveryWords.test(fragment) && mentionsReceipt(fragment)) {
-      receipts.push({text: fragment, context: entries.length - 1, standalone: true})
+      // Flow can place a delivery addressee at the end of the receipt line.
+      // Join only with a following date-led delivery. The payer still needs confirmation.
+      const marker = fragment.match(receiptPattern)
+      const tail = fragment.slice(marker.index + marker[0].length).trim()
+      const heading = tail.match(/^([\p{L}\p{M}][\p{L}\p{M} &'’-]*?)\s+(?:को|ko)$/iu)
+      const next = parts[i + 1] || ''
+      const date = [...hindiQuantityDigits(next).matchAll(datePattern)][0]
+      if (heading && date?.index === 0 && deliveryWords.test(next) && !explicitPayer(fragment)) {
+        receipts.push({text: fragment, context: entries.length - 1, nextInvoice: entries.length})
+        entries.push({buyer: heading[1].trim(), rest: next})
+        i++
+      } else receipts.push({text: fragment, context: entries.length - 1, standalone: true})
       continue
     }
     const named = buyerPrefix(fragment)
@@ -236,7 +253,8 @@ export function parseStory(text) {
     const payer = explicitPayer(raw)
     const indices = rows.map((_, i) => i)
     let candidates
-    if (payer) candidates = indices.filter(i => buyerId(rows[i].buyer) === buyerId(payer))
+    if (receipt.nextInvoice != null) candidates = indices.filter(i => i <= receipt.nextInvoice)
+    else if (payer) candidates = indices.filter(i => buyerId(rows[i].buyer) === buyerId(payer))
     else if (receipt.standalone) candidates = indices.filter(i => i <= receipt.context)
     else candidates = [receipt.context]
     if (candidates.length === 1) attachReceipt(rows[candidates[0]], payment)
